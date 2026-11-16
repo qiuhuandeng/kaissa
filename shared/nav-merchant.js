@@ -150,7 +150,6 @@
     },
     {
       title: "邮轮中心",
-      hidden: true, // 暂时隐藏导航入口，保留菜单定义、原页面和全部业务功能。
       icon: "ship",
       children: [
         { title: "舱位采购", children: [
