@@ -2110,6 +2110,14 @@
   async function loadPage(target, options) {
     const requested = target instanceof URL ? target : new URL(target, window.location.href);
     const url = reportDestination(requested);
+    // Schedule pages need their head dependencies and a fresh document for page-wide listeners.
+    // Keep this in loadPage so links, page tabs, direct callers and history navigation all agree.
+    const schedulePages = ["tour/schedules.html", "tour/schedules-detail.html"];
+    if (schedulePages.includes(fileFromUrl(url))
+      || schedulePages.includes(fileFromUrl(currentRouteUrl || new URL(window.location.href)))) {
+      window.location.href = url.href;
+      return;
+    }
     const content = document.querySelector(".content");
 
     if (!content) {

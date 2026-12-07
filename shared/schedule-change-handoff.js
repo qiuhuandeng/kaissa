@@ -110,19 +110,11 @@
     var freePending=pending.some(function(item){return item.price.indexOf('免费')>=0;});
     var reminder = document.getElementById('specialServiceReminder');
     if(reminder){reminder.hidden=!pending.length;reminder.textContent='计调张敏：'+pending.length+'项服务申请待确认'+(freePending?'（含免费项目）':'')+'。关闭提示或查看申请不代表已确认。';}
-    var top = document.getElementById('specialServiceTopReminder');
-    if(top){top.hidden=!pending.length;top.querySelector('span').textContent='特殊服务 '+pending.length+'项待确认'+(freePending?'（含免费联运）':'');}
     body.innerHTML = specialServices.map(function (item, index) {
       return '<tr><td>' + escapeHtml(item.person) + '<span class="table-cell-sub">' + escapeHtml(item.no) + '</span></td><td><strong>' + escapeHtml(item.name) + '</strong></td><td>' + escapeHtml(item.request) + '</td><td>' + escapeHtml(item.price) + '</td><td>' + escapeHtml(item.resource) + '</td><td><span class="' + serviceStatusTag(item.result) + '">' + escapeHtml(item.result) + '</span>' + (item.amount ? '<span class="table-cell-sub">补差¥'+item.amount+'</span>' : '') + (item.confirmedAt ? '<span class="table-cell-sub">' + escapeHtml(item.confirmedBy+' / '+item.confirmedAt) + '</span>' : '') + '</td><td class="amend-action"><button class="table-link" type="button" data-drawer-title="特殊服务确认" data-confirm-special-service="' + index + '">' + (item.result === '待确认' ? '确认' : '查看') + '</button></td></tr>';
     }).join('');
   }
 
-  var summary = document.querySelector('.schedule-detail-page');
-  if(summary){
-    var reminderNode=document.createElement('div');reminderNode.id='specialServiceTopReminder';reminderNode.className='amend-notice';reminderNode.setAttribute('role','alert');reminderNode.innerHTML='<span></span> <button class="table-link" type="button" id="openSpecialServicePending">查看申请</button>';
-    var tabs=summary.querySelector('.tab-bar');if(tabs)tabs.insertAdjacentElement('beforebegin',reminderNode);else summary.prepend(reminderNode);
-    document.getElementById('openSpecialServicePending').onclick=function(){var tab=document.querySelector('[data-tab="files"]');if(tab)tab.click();var index=specialServices.findIndex(function(item){return item.result==='待确认';});var first=document.querySelector('[data-confirm-special-service="'+index+'"]');if(first)first.click();};
-  }
   renderSpecialServices();
 
   var flightDrawer = document.getElementById('flightTimeChangeDrawer');
@@ -198,7 +190,7 @@
     cancelSubmit.addEventListener('click', function (event) {
       var soldNode = document.getElementById('summarySold');
       var sold = Number(String(soldNode ? soldNode.textContent : '0').replace(/\D/g, '')) || 0;
-      if (!sold && !document.querySelector('#costDetailRows tr')) return;
+      if (!sold && !document.querySelector('#costRows [data-cost-amount]')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       var modal = document.getElementById('cancelScheduleModal');
