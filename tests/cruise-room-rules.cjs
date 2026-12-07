@@ -26,4 +26,6 @@ test('导入匹配当前船只舱型，允许资源自定义代码',()=>{const s
 test('分组保存前核对不改变成员或历史',()=>{const s=M.seed(),before=JSON.stringify(s);M.validateTeam(s,{...s.teams[1],members:['CRP-01']});assert.equal(JSON.stringify(s),before);});
 test('移回待分组保留姓名及结果，其他类别不受影响',()=>{const s=M.seed();M.saveTeam(s,{...s.teams[0],members:['CRP-02']});assert.equal(M.teamFor(s,M.V,'boat','CRP-01'),undefined);assert.equal(M.teamFor(s,M.V,'dining','CRP-01').id,'D1');assert(s.history.some(h=>h.text.includes('移回待分组：张建国')));});
 test('已有车辆不能修改接送路段造成原安排消失',()=>{const s=M.seed(),before=JSON.stringify(s);assert.throws(()=>M.saveTeam(s,{...s.teams.find(t=>t.id==='C1'),segment:'送机'}),/不能更换接送路段/);assert.equal(JSON.stringify(s),before);});
+test('本团建议只分配查询中的同舱组，保留其他团占用',()=>{const s=M.seed(),before=M.clone(s.groups.filter(g=>g.schedule!=='CZ20261112002')),ids=['G-SH-01','G-SH-02'],rows=M.suggest(s,M.V,ids);assert.deepEqual(rows.map(r=>r.id).sort(),ids);M.applySuggestions(s,rows);assert.deepEqual(s.groups.filter(g=>g.schedule!=='CZ20261112002'),before);assert.equal(s.groups.find(g=>g.id==='G-SH-01').room,'9240');});
+test('空查询建议不扩大到全航次，舱型查询只处理匹配组',()=>{const s=M.seed();assert.deepEqual(M.suggest(s,M.V,[]),[]);assert.deepEqual(M.suggest(s,M.V,['G-SH-02']).map(r=>r.id),['G-SH-02']);assert.equal(M.suggest(s,M.V).length,3);});
 console.log(JSON.stringify({passed:count}));
