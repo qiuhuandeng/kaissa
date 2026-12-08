@@ -34,6 +34,7 @@
       {label:'项目成员',action:'project-members',data:{id}},
       {label:'合同资料',action:'project-contracts',data:{id}}
     );
+    if(!state)items.push({label:'成员记录',action:'project-members-view',data:{id}});
     if(p.status==='进行中')items.push({label:'客户结算确认',action:'project-acceptance',data:{id}});
     if(state)items.push({label:'项目附件',action:'project-files',data:{id}},{label:'结算期限',action:'project-deadline',data:{id}});
     items.push({label:'复制项目',action:'project-copy',data:{id}});
@@ -61,16 +62,16 @@
         const field=(key,label,value,opts={})=>F('assignment-'+i+'-'+key,label,value,opts).replace('data-field=', 'data-assignment-row="'+i+'" data-key="'+key+'" data-field=');
         const members=(p.members||[]).filter(m=>!m.ended).map(m=>m.name||m.employee);
         return '<div class="mice-assignment-item"><div class="mice-assignment-person">'+
-          field('employee','操作人员',d.employee,{options:[...new Set([...members,...MiceProjects.people(M.executionCompany(p),true),d.employee].filter(Boolean))].map(name=>({value:name,label:name+(members.includes(name)?' · 项目成员':' · 加入项目成员')})),disabled:!!d.id})+
+          field('employee','计调',d.employee,{options:[...new Set([...members,...MiceProjects.people(M.executionCompany(p),true),d.employee].filter(Boolean))].map(name=>({value:name,label:MiceProjects.staffProfile(name).label+(members.includes(name)?' · 项目成员':'')})),disabled:!!d.id})+
           field('start','负责开始日期',d.start,{type:'date'})+field('end','负责结束日期',d.end,{type:'date'})+
           '<button type="button" class="mice-link mice-assignment-remove" data-assignment-end="'+i+'">'+(d.id?'结束分工':'移除')+'</button></div>'+
-          '<div class="mice-assignment-amounts">'+field('currency','币种',d.currency||'CNY',{options:['CNY','EUR','USD'],disabled:!!d.id,blank:null})+field('costBudget','费用额度',d.costBudget??'',{type:'number'})+field('businessAmount','负责业务金额（参考）',d.businessAmount??'',{type:'number'})+'</div>'+
+          '<div class="mice-assignment-amounts">'+field('currency','币种',d.currency||'CNY',{options:['CNY','EUR','USD'],disabled:!!d.id,blank:null})+field('costBudget','费用额度',d.costBudget??'',{type:'number'})+field('businessAmount','负责业务金额（参考）',d.businessAmount??'',{type:'number'})+field('scope','负责事项',d.scope||'',{full:true})+'</div>'+
           '<div class="mice-assignment-bottom"><div class="mice-assignment-usage" data-assignment-usage="'+i+'" aria-live="polite"></div></div></div>';
       }).join('')||'<div class="mice-assignment-empty">尚未分配人员额度，可直接使用项目预算。</div>',{drawer:true});
       updateUsage();
     };
     const history=()=>'<summary>已结束分工 '+ended.length+' 人</summary>'+U.table(['人员','负责事项','原费用额度'],ended.map(d=>[E(d.employee),E(d.scope),M.money(d.costBudget,d.currency)]));
-    U.drawer('项目分工与费用额度','<div class="mice-assignment-editor"><div class="mice-assignment-context"><strong>'+E(p.name)+'</strong><span>项目负责人：'+E(p.owner||'待分配')+'</span></div>'+SEC('项目预算',G(F('total','项目费用总预算（CNY）',p.originalBudget??500000,{type:'number'})+F('publicBudget','公共费用预算（CNY）',p.publicBudget??0,{type:'number'})+F('budgetControl','费用预算管理',p.budgetControl||'reference',{options:[{value:'reference',label:'预算参考'},{value:'enforced',label:'启用预算管控'}],blank:null})+F('manager','超期提醒部门经理',p.departmentManager||p.owner,{options:D.catalog.staff.map(s=>s.name)})))+SEC('操作人员分工','<div id="project-assignment-rows"></div>','<button type="button" class="btn btn-secondary" data-assignment-add>新增分工</button>')+F('basis','本次调整依据','按项目执行安排调整分工及费用预算',{type:'textarea',full:true})+'<span class="mice-error" data-error="assignments"></span><details class="mice-project-fold mice-assignment-history"'+(ended.length?'':' hidden')+'>'+history()+'</details></div>',{
+    U.drawer('项目分工与费用额度','<div class="mice-assignment-editor"><div class="mice-assignment-context"><strong>'+E(p.name)+'</strong><span>项目负责人：'+E(p.owner||'待分配')+'</span></div>'+SEC('项目预算',G(F('total','项目费用总预算（CNY）',p.originalBudget??500000,{type:'number'})+F('publicBudget','公共费用预算（CNY）',p.publicBudget??0,{type:'number'})+F('budgetControl','费用预算管理',p.budgetControl||'reference',{options:[{value:'reference',label:'预算参考'},{value:'enforced',label:'启用预算管控'}],blank:null})+F('manager','超期提醒部门经理',p.departmentManager||p.owner,{options:D.catalog.staff.map(s=>s.name)})))+SEC('计调分工','<div id="project-assignment-rows"></div>','<button type="button" class="btn btn-secondary" data-assignment-add>新增分工</button>')+F('basis','本次调整依据','按项目执行安排调整分工及费用预算',{type:'textarea',full:true})+'<span class="mice-error" data-error="assignments"></span><details class="mice-project-fold mice-assignment-history"'+(ended.length?'':' hidden')+'>'+history()+'</details></div>',{
       wide:true,buttons:[['保存分工','save']],onOpen({form,setClean}){host=form.querySelector('#project-assignment-rows');draw();setClean();
         const changed=()=>form.dispatchEvent(new Event('input',{bubbles:true}));
         form.querySelector('[data-assignment-add]').onclick=()=>{read();rows.push({employee:MiceProjects.people(M.executionCompany(p),true).find(n=>!rows.some(d=>d.employee===n))||'',currency:'CNY',start:p.start,end:p.end,costBudget:null,status:'有效'});draw();changed();host.lastElementChild?.querySelector('select')?.focus();};
@@ -80,7 +81,7 @@
         const total=M.num(v.total), seen=new Set();for(const d of rows){d.costBudget=M.num(d.costBudget);d.businessAmount=M.num(d.businessAmount);if(!d.employee||seen.has(d.employee)||d.start>d.end||d.costBudget!=null&&d.costBudget<0||d.businessAmount!=null&&d.businessAmount<0)return x.errors({assignments:'请核对人员、负责期间和非负费用额度；同一人员保留一份有效分工'});seen.add(d.employee);}
         if(total==null||total<0||M.sum(rows.filter(d=>d.currency==='CNY').map(d=>({amount:d.costBudget||0})))>total)return x.errors({total:'人民币分配合计不得超过项目费用总预算'});
         const candidate={...p,originalBudget:total,publicBudget:M.num(v.publicBudget),budgetControl:v.budgetControl,delegations:[...ended,...rows]};const budgetErrors=window.MiceBudget?MiceBudget.allocationIssues(candidate):[];if(budgetErrors.length)return x.errors({assignments:budgetErrors.join('；')});(p.budgetChanges||=[]).push({before:p.originalBudget,after:total,publicBefore:p.publicBudget??0,publicAfter:candidate.publicBudget,basis:v.basis,at:new Date().toISOString()});p.originalBudget=total;p.publicBudget=candidate.publicBudget;p.budgetControl=candidate.budgetControl;p.departmentManager=v.manager;
-        p.delegations=[...ended,...rows.map(d=>{const old=p.delegations?.find(r=>r.id===d.id);return{canCreate:true,quoteMode:'draft',control:'reference',businessAmount:null,singleLimit:null,cities:[],services:['会议','旅游','会议加旅游'],...d,id:d.id||S.id('FG'),history:[...(old?.history||[]),{action:'调整分工额度',before:old?.costBudget??null,after:d.costBudget,basis:v.basis,at:new Date().toISOString()}]};})];
+        p.delegations=[...ended,...rows.map(d=>{const old=p.delegations?.find(r=>r.id===d.id);return{canCreate:true,quoteMode:'draft',control:'reference',businessAmount:null,singleLimit:null,cities:[],services:['会议','旅游','会议加旅游'],...d,id:d.id||S.id('FG'),history:[...(old?.history||[]),{action:'调整分工额度',before:old?.costBudget??null,after:d.costBudget,scopeBefore:old?.scope||'',scopeAfter:d.scope||'',basis:v.basis,at:new Date().toISOString()}]};})];
         if(window.MiceBudgetModel)MiceBudgetModel.syncMembers(p,()=>S.id('XM'));
         S.log(p.id,'调整项目分工额度',v.basis);x.close();refresh();
       }
@@ -98,6 +99,7 @@
     'project-assignments':({id})=>assignments(id),
     'project-contracts':({id})=>contracts(id),
     'project-members':({id})=>members(id),
+    'project-members-view':({id})=>members(id),
     'project-acceptance':({id})=>{const p=select(id);if(p?.status!=='进行中')return;MiceSettlement.customerForm();},
     'project-closeout-view':({id})=>closeoutView(id),
     'flow-budget':({project:id})=>assignments(id||project()?.id)

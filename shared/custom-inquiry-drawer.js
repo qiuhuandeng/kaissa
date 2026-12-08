@@ -1,6 +1,9 @@
 (function () {
   var drawerId = 'customInquiryDrawer';
   var currentContext = {};
+  var inquiryStore, modelLoading;
+  var scriptUrl = document.currentScript.src;
+  var catalog;
 
   function escapeHtml(value) {
     return String(value || '')
@@ -155,6 +158,7 @@
             '<section class="drawer-section">' +
               '<div class="drawer-section-head"><h3 class="drawer-section-title">内部交办</h3></div>' +
               '<div class="form-grid">' +
+                '<div class="form-group"><label class="form-label" for="customInquiryExecutionCompany">业务执行公司</label><select id="customInquiryExecutionCompany" class="form-control"></select></div>' +
                 '<div class="form-group"><label class="form-label" for="customInquiryOwner">销售负责人</label><select id="customInquiryOwner" class="form-control"><option>陈刚</option><option>王芳</option><option>周伟</option><option>刘总监</option></select></div>' +
                 '<div class="form-group"><label class="form-label" for="customInquiryCollaborator">协同销售</label><input id="customInquiryCollaborator" class="form-control" type="text" placeholder="姓名"></div>' +
                 '<div class="form-group"><label class="form-label" for="customInquiryPlannerGroup">计调组 <span class="req">*</span></label><select id="customInquiryPlannerGroup" class="form-control"><option value="">请选择</option><option>会奖计调组</option><option>欧洲计调组</option><option>亚洲计调组</option><option>国内定制组</option></select></div>' +
@@ -165,7 +169,9 @@
               '</div>' +
             '</section>' +
           '</div>' +
+          '<p data-inquiry-error role="alert" style="color:#b42318;padding:0 20px" hidden></p>' +
           '<div class="modal-footer">' +
+            '<a class="link-primary" data-inquiry-record>询价记录</a>' +
             '<div class="drawer-footer-actions">' +
               '<button class="btn btn-secondary" type="button" data-close-custom-inquiry>取消</button>' +
               '<button class="btn btn-secondary" type="button" data-save-custom-inquiry>保存草稿</button>' +
@@ -184,6 +190,7 @@
     });
     existing.querySelector('[data-save-custom-inquiry]').addEventListener('click', saveDraft);
     existing.querySelector('[data-submit-custom-inquiry]').addEventListener('click', submitInquiry);
+    input('customInquiryExecutionCompany').onchange = function () { plannerOptions(''); };
     return existing;
   }
 
@@ -282,16 +289,13 @@
     setValue('customInquiryInternalNote', context.internalNote || '');
   }
 
-  function required(id, label) {
-    if (value(id)) return true;
-    toast('请填写' + label + '。', 'warning');
-    var field = input(id);
-    if (field) field.focus();
-    return false;
-  }
-
   function payload() {
     return {
+      id: currentContext.id || '',
+      executionCompany: value('customInquiryExecutionCompany'),
+      sourceLabel: currentContext.sourceLabel || '客户询价',
+      returnUrl: currentContext.returnUrl || location.href,
+      attachments: Array.from(input('customInquiryAttachment').files || []).length ? Array.from(input('customInquiryAttachment').files).map(function(f){return f.name;}) : currentContext.attachments || [],
       source: currentContext.source || 'customInquiry',
       sourceNo: sourceNo(currentContext),
       intentNo: currentContext.intentNo || '',
@@ -330,7 +334,7 @@
       meetingRequest: value('customInquiryMeetingRequest'),
       ticketRequest: value('customInquiryTicketRequest'),
       specialRequest: value('customInquirySpecialRequest'),
-      requirement: [value('customInquiryRequirement'), value('customInquiryReferenceAdjust'), value('customInquirySpecialRequest')].filter(Boolean).join('；'),
+      requirement: value('customInquiryRequirement'),
       quoteMode: value('customInquiryQuoteMode'),
       quoteCurrency: value('customInquiryQuoteCurrency'),
       customerDoc: value('customInquiryCustomerDoc'),
@@ -347,28 +351,65 @@
     };
   }
 
-  function saveDraft() {
-    toast('询价草稿已保存。');
+  function setTitle(title) {var n=input('customInquiryDrawerTitle');n.dataset.drawerTitleLocked=title;n.textContent=title;drawer().querySelector('.drawer-modal').setAttribute('data-drawer-title-fixed',title);}
+  function recordUrl(id) {
+    var target = new URL('../merchant/tour/product-custom-list.html', scriptUrl);
+    target.searchParams.set('view', 'inquiries');
+    if (id) target.searchParams.set('inquiryId', id);
+    return target.href;
   }
 
-  function submitInquiry() {
-    var checks = [
-      ['customInquiryCustomer', '客户名称'], ['customInquiryContact', '联系人'], ['customInquiryPhone', '联系电话'], ['customInquiryType', '业务类型'], ['customInquiryTopic', '需求主题'], ['customInquiryPeople', '预计人数'], ['customInquiryRequirement', '补充需求'], ['customInquiryPlannerGroup', '计调组'], ['customInquiryQuoteDue', '期望报价时间']
-    ];
-    for (var index = 0; index < checks.length; index += 1) {
-      if (!required(checks[index][0], checks[index][1])) return;
-    }
-    if ((value('customInquiryDateCertainty') === '日期确定' || value('customInquiryDateCertainty') === '已确定日期范围') && (!required('customInquiryTravelStart', '出行开始日期') || !required('customInquiryTravelEnd', '出行结束日期'))) return;
-    if (value('customInquiryDateCertainty') === '只确定月份' && !required('customInquiryTravelMonth', '出行月份')) return;
-    if (value('customInquiryTravelStart') && value('customInquiryTravelEnd') && value('customInquiryTravelEnd') < value('customInquiryTravelStart')) {
-      toast('返回日期不能早于出发日期。', 'warning');
-      input('customInquiryTravelEnd').focus();
-      return;
-    }
-    var data = payload();
-    document.dispatchEvent(new CustomEvent('caesar:inquiry-submitted', { detail: data }));
-    closeLayer(drawer());
-    toast('询价已提交计调。');
+  function updateRecordLink(id) {var old=drawer().querySelector('[data-inquiry-record]'),next=document.createElement('a');next.className='link-primary';next.setAttribute('data-inquiry-record','');next.href=recordUrl(id);next.textContent='询价记录';old.replaceWith(next);}
+  function persist(submit) {
+    try {
+      drawer().querySelector('[data-inquiry-error]').hidden=true;
+      currentContext = inquiryStore.save(payload(), submit);
+      updateRecordLink(currentContext.id);
+      setTitle((submit ? '询价已提交 · ' : '询价草稿 · ') + currentContext.id);
+      document.dispatchEvent(new CustomEvent('caesar:inquiry-changed', {detail: currentContext}));
+      if (submit) {
+        drawer().querySelectorAll('.drawer-section').forEach(function(n){n.hidden=true;n.style.display='none';});
+        drawer().querySelectorAll('[data-save-custom-inquiry],[data-submit-custom-inquiry]').forEach(function(n){n.hidden=true;n.style.display='none';});
+        drawer().querySelector('.modal-body').insertAdjacentHTML('beforeend', '<section class="drawer-section" data-inquiry-result><h3>待计调承接</h3><p>'+escapeHtml(currentContext.projectName || currentContext.topic || '客户询价')+'</p><p>客户：'+escapeHtml(currentContext.customer || '待补充')+'</p><p>执行公司：'+escapeHtml(currentContext.executionCompany)+' · '+escapeHtml(currentContext.planner || currentContext.plannerGroup || '待分派')+'</p><a class="btn btn-primary" href="'+escapeHtml(recordUrl(currentContext.id))+'">查看询价记录</a></section>');
+        drawer().querySelector('.modal-body').scrollTop=0;
+      } else toast('询价草稿已保存，可从询价记录继续编辑。');
+    } catch (error) { var note=drawer().querySelector('[data-inquiry-error]');note.textContent=error.message;note.hidden=false; }
+  }
+  function saveDraft() { persist(false); }
+  function submitInquiry() { persist(true); }
+  function plannerOptions(selected) {
+    var company=value('customInquiryExecutionCompany');
+    input('customInquiryPlanner').innerHTML='<option value="">待计调组分派</option>'+catalog.staff.filter(function(s){return s.canPlan&&s.companies.includes(company);}).map(function(s){return '<option value="'+escapeHtml(s.name)+'">'+escapeHtml(s.name+' · '+company+(s.departments?.[company]?'／'+s.departments[company]:''))+'</option>';}).join('');
+    if(catalog.staff.some(function(s){return s.name===selected&&s.canPlan&&s.companies.includes(company);}))setSelectValue('customInquiryPlanner',selected);
+  }
+  function loadModel() {
+    if(window.CustomInquiryModel)return Promise.resolve();
+    if(!modelLoading)modelLoading=new Promise(function(resolve,reject){var s=document.createElement('script');s.src=new URL('custom-inquiry-model.js',scriptUrl).href;s.onload=resolve;s.onerror=function(){modelLoading=null;reject(Error('询价资料加载失败，请重试'));};document.head.appendChild(s);});
+    return modelLoading;
+  }
+  function openInquiry(context) {
+    return loadModel().then(function(){
+      inquiryStore=inquiryStore||CustomInquiryModel.createStore(window.sessionStorage);
+      catalog=window.MiceUI?.store.data.catalog||CustomInquiryModel.catalog;
+      var saved=context?.id?inquiryStore.get(context.id):null;
+      if(!context?.id&&context?.source==='intentInquiry'&&context.sourceNo){saved=inquiryStore.list().find(function(r){return r.source===context.source&&r.sourceNo===context.sourceNo&&r.status!=='已关闭';})||null;if(saved&&saved.status!=='草稿'){location.href=recordUrl(saved.id);return;}}
+      if(context?.id&&(!saved||saved.status!=='草稿')){toast('该询价已提交或结束，请从询价记录查看。','warning');return;}
+      // 来源已有值优先；空白新建提供可直接演示的资料，不伪造日期或附件。
+      currentContext=saved||Object.assign({},CustomInquiryModel.defaults,Object.fromEntries(Object.entries(context||{}).filter(function(pair){return pair[1]!==''&&pair[1]!=null;})),{returnUrl:context?.returnUrl||location.href});
+      if(!saved&&context?.projectName&&!context.topic)currentContext.topic=context.projectName;
+      if(!saved&&!context?.dateCertainty)currentContext.dateCertainty=context?.travelMonth?'只确定月份':context?.travelStart||context?.travelEnd?'已确定日期范围':'日期待定';
+      var layer=ensureDrawer();
+      layer.querySelector('[data-inquiry-result]')?.remove();
+      layer.querySelectorAll('.drawer-section,[data-save-custom-inquiry],[data-submit-custom-inquiry]').forEach(function(n){n.hidden=false;n.style.display='';});
+      setTitle(saved?'编辑询价 · '+saved.id:'发起单团询价');
+      layer.querySelector('[data-inquiry-error]').hidden=true;
+      input('customInquiryExecutionCompany').innerHTML=catalog.companies.map(function(c){return '<option>'+escapeHtml(c.name)+'</option>';}).join('');
+      applyContext(currentContext);
+      setSelectValue('customInquiryExecutionCompany',currentContext.executionCompany);
+      plannerOptions(currentContext.planner);
+      updateRecordLink(currentContext.id);
+      openLayer(layer);layer.querySelector('.modal-body').scrollTop=0;
+    }).catch(function(error){toast(error.message,'warning');});
   }
 
   function contextFromTrigger(trigger) {
@@ -432,8 +473,8 @@
   }
 
   function open(context, options) {
-    var script = document.querySelector('script[src*="custom-inquiry-drawer.js"]');
-    var target = new URL('../merchant/tour/product-custom-list.html', script.src);
+    if(options?.mode==='inquiry'||options?.mode!=='project'&&!/新建.*项目/.test(options?.title||'')&&(context?.source==='intentInquiry'||/询价/.test(options?.title||'')))return openInquiry(context);
+    var target = new URL('../merchant/tour/product-custom-list.html', scriptUrl);
     target.searchParams.set('create', '1');
     target.searchParams.set('source', JSON.stringify(Object.assign({}, context || {}, {returnUrl: location.href})));
     location.href = target.href;
@@ -443,8 +484,8 @@
     var trigger = event.target.closest('[data-open-custom-inquiry]');
     if (!trigger) return;
     event.preventDefault();
-    open(contextFromTrigger(trigger), { title: actionTitleFromTrigger(trigger, '发起单团询价') });
+    open(contextFromTrigger(trigger), { mode: trigger.dataset.inquiryMode, title: actionTitleFromTrigger(trigger, '发起单团询价') });
   });
 
-  window.caesarInquiryDrawer = { open: open };
+  window.caesarInquiryDrawer = { open: open, openInquiry: openInquiry, recordUrl: recordUrl };
 })();

@@ -95,9 +95,20 @@
     const scope=costScope(data.costs,r.projectId,r.activities,!!r.includeProjectCosts);
     return {scopeVersion:2,activities:[...r.activities],includeProjectCosts:!!r.includeProjectCosts,costs:clone(scope.lines),serviceResults:r.activities.map(id=>{const a=data.activities.find(a=>a.id===id);return {id,status:a?.status,acceptance:clone(a?.acceptance||{}),completion:clone(a?.completion||{})};})};
   }
+  function memberRole(m){
+    if(m.role==='其他')return m.customRole?.trim()||'其他职责';
+    return (m.role||'').split('／').map(r=>({'操作':'计调','项目负责':'项目负责人','销售':'销售'}[r]||r)).join('／');
+  }
+  function collaborators(p,a){
+    if(!p||!a||a.projectId!==p.id)return [];
+    return (p.members||[]).filter(m=>!m.ended&&(m.role||'').split('／').includes('协同计调')&&(m.name||m.employee)!==a.planner&&m.scopeMode!=='project'&&
+      (m.activities?.length?m.activities.includes(a.id):m.scopeMode==='all')&&
+      (!m.start||!a.end||m.start<=a.end)&&(!m.end||!a.start||m.end>=a.start));
+  }
   function memberRows(p,activities){
-    const acts=activities.filter(a=>a.projectId===p.id),rows=acts.map(a=>[p.name,a.name,a.planner,'计调',a.start,a.end,(a.assignmentHistory||[]).map(h=>h.from+'→'+h.to).join('；'),a.scope]);
-    for(const m of p.members||[]){const ids=[...new Set(m.activities||[])];for(const id of ids.length?ids:[''])rows.push([p.name,id?(acts.find(a=>a.id===id)?.name||'项目团资料待核对（'+id+'）'):'项目总体',m.name||m.employee,m.role,m.start,m.end,'',m.note]);}
+    const acts=activities.filter(a=>a.projectId===p.id),rows=acts.map(a=>[p.name,a.name,a.planner,'主责计调',a.start,a.end,(a.assignmentHistory||[]).map(h=>h.from+'→'+h.to).join('；'),a.scope]);
+    const scope=m=>m.activities?.length?m.activities.map(id=>acts.find(a=>a.id===id)?.name||id).join('、'):m.scopeMode==='all'?'全部项目团':m.scopeMode==='groups'?'指定项目团（未选择）':'项目总体';
+    for(const m of p.members||[]){const ids=[...new Set(m.activities||[])],history=(m.history||[]).map(h=>[h.at||'',memberRole(h),scope(h),(h.start||p.start)+' 至 '+(h.end||p.end),h.note||''].join(' ')).join('；');for(const id of ids.length?ids:[''])rows.push([p.name,id?(acts.find(a=>a.id===id)?.name||'项目团资料待核对（'+id+'）'):scope(m),m.name||m.employee,memberRole(m),m.start||p.start,m.end||p.end,[history,m.ended?'结束参与：'+(m.endReason||'已结束'):''].filter(Boolean).join('；'),m.note]);}
     return rows;
   }
   function settledCost(cost,settlements){return settlements.some(r=>r.projectId===cost.projectId&&r.status==='已确认'&&(r.confirmedRecord?.costs||[]).some(c=>(c.costId||c.id)===cost.id));}
@@ -116,5 +127,5 @@
   function parseCSV(text){text=text.replace(/^\uFEFF/,'');const rows=[];let row=[],s='',quoted=false;for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){s+='"';i++;}else quoted=!quoted;}else if((ch===','||ch==='\t')&&!quoted){row.push(s);s='';}else if(ch==='\n'&&!quoted){row.push(s.replace(/\r$/,''));if(row.some(Boolean))rows.push(row);row=[];s='';}else s+=ch;}row.push(s.replace(/\r$/,''));if(row.some(Boolean))rows.push(row);if(quoted)throw Error('引号未闭合，请检查导入文件');return rows;}
   function csv(rows){return '\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');}
   function createStore(seed,storage,upgrade){const key='caesar-mice-prototype-v1';let d=clone(seed),upgraded=false;try{const saved=JSON.parse(storage?.getItem(key)||'null');if(saved?.version===seed.version){const restored=upgrade?upgrade(saved):saved;d={...d,...restored};upgraded=restored!==saved;}}catch{}d.catalog.staff=d.catalog.staff.map(s=>({...seed.catalog.staff.find(t=>t.name===s.name),...s}));d.projects.forEach(p=>{if(!p.executionCompany){p.executionCompany=p.company;upgraded=true;}});d.activities.forEach(a=>{if(!a.executionCompany){a.executionCompany=executionCompany(d.projects.find(p=>p.id===a.projectId));upgraded=true;}for(const [key,prefix] of [['agenda','RC'],['roster','MD'],['resources','ZY']]){(a[key]||[]).forEach((r,i)=>{r.id=r.id||a.id+'-'+prefix+'-'+(i+1);if(key==='agenda'){r.kind=r.kind||(a.service==='旅游'?'旅游':'会议');r.title=r.title||r.name||'';}});}});function persist(){try{storage?.setItem(key,JSON.stringify(d));}catch{d.storageWarning='会话保存失败，请导出当前资料后再离开';}}if(upgraded)persist();return {get data(){return d;},save:persist,reset(){d=clone(seed);persist();},id(prefix){d.sequence=(d.sequence||1000)+1;return prefix+'20261008'+d.sequence;},find(type,id){return d[type]?.find(x=>x.id===id);},log(projectId,action,detail){d.logs.push({id:this.id('LOG'),projectId,action,detail,time:new Date().toLocaleString('zh-CN')});persist();}};}
-  return {executionCompany,clone,num,money,round,sum,activityStatuses,activityStatus,canAdvanceActivity,activityAllows,copyActivityDraft,projectCloseoutIssues,quoteActivityIssue,activityFormationSources,activityFormationSource,validateProject,validateActivity,allocation,costType,costDistribution,costScope,settlementEvidence,memberRows,settledCost,lockedAllocation,payable,parseCSV,csv,createStore};
+  return {executionCompany,clone,num,money,round,sum,activityStatuses,activityStatus,canAdvanceActivity,activityAllows,copyActivityDraft,projectCloseoutIssues,quoteActivityIssue,activityFormationSources,activityFormationSource,validateProject,validateActivity,allocation,costType,costDistribution,costScope,settlementEvidence,memberRole,collaborators,memberRows,settledCost,lockedAllocation,payable,parseCSV,csv,createStore};
 });

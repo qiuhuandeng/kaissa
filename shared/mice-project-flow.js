@@ -6,9 +6,13 @@
   const style=document.createElement('link');style.rel='stylesheet';style.href=U.url('shared/mice-project-flow.css');document.head.append(style);
   const { M, store: S, esc: E, field: F, grid: G, section: SEC, btn: B, action: A, link: L } = U, D = S.data;
   const modes = ['旅游单团', '会议专票团'];
-  const roles = ['销售', '项目负责', '操作', '资源岗', '助理岗', '签证专员', '酒店专员', '现场支持'];
+  const roles = ['销售', '项目负责', '操作', '协同计调', '资源岗', '助理岗', '签证专员', '酒店专员', '现场支持', '其他'];
+  const roleOptions=m=>[...new Set([...roles,m.role].filter(Boolean))].map(value=>({value,label:value==='其他'?'其他职责':M.memberRole({role:value})}));
+  const scopeLabel=m=>m.activities?.length?m.activities.map(id=>S.find('activities',id)?.name||id).join('、'):m.scopeMode==='all'?'全部项目团':m.scopeMode==='groups'?'指定项目团（未选择）':'项目总体';
+  const roleLabel=m=>M.memberRole(m);
+  const staffChoices=name=>{const rows=MiceProjects.staffOptions();if(name&&!rows.some(r=>r.value===name))rows.push({value:name,label:name});return rows;};
   const project = id => id ? S.find('projects',id) : window.MiceProjectManagement?.project || S.find('projects', U.q.get('id') || U.q.get('projectId'));
-  const editable = p => p && !['已结项', '已终止'].includes(p.status);
+  const editable = p => p && ['草稿', '待确认', '进行中'].includes(p.status);
   const mode = (p, a) => a?.businessMode || p?.businessMode || (/会议/.test(a?.service || D.activities.filter(x=>x.projectId===p?.id).map(x=>x.service).join('、')) ? '会议专票团' : '旅游单团');
   const refresh = () => location.pathname.endsWith('product-custom-list.html') ? MiceProjects.render() : window.MiceProjectDetail && location.pathname.endsWith('product-custom-detail.html') ? MiceProjectDetail.render() : window.MiceCosts?.page();
   const settlementLink = (p, a) => U.url('merchant/tour/fulfillment-cost.html',{type:'project',projectId:p.id,activityId:a?.id||'',returnUrl:location.href});
@@ -19,35 +23,55 @@
   }
   function bindTeam(form, p) {
     let members = M.clone(p.members || []);
-    if (!members.length) members = [{ name: p.sales || '陈刚', role: '销售' }, { name: p.owner || '张三', role: '项目负责' }];
+    if (!members.length) members = p.sales&&p.sales===p.owner?[{name:p.sales,role:'销售／项目负责'}]:[{ name: p.sales || '陈刚', role: '销售' }, { name: p.owner || '张三', role: '项目负责' }];
     const host = form.querySelector('#mice-project-team');
     const read = () => { host.querySelectorAll('[data-team-row]').forEach(n => { members[+n.dataset.teamRow][n.dataset.teamKey] = n.value; }); return members; };
-    const draw = () => { host.innerHTML = U.table(['员工', '职责', '操作'], members.map((m, i) => [
-      '<select aria-label="成员' + (i + 1) + '员工" data-team-row="' + i + '" data-team-key="name">' + U.options(D.catalog.staff.map(s => s.name), m.name || m.employee) + '</select>',
-      '<select aria-label="成员' + (i + 1) + '职责" data-team-row="' + i + '" data-team-key="role">' + U.options([...new Set([...roles, m.role].filter(Boolean))], m.role) + '</select>',
+    const draw = () => { host.innerHTML = U.table(['员工／所属部门', '职责', '负责事项', '操作'], members.map((m, i) => [
+      '<select aria-label="成员' + (i + 1) + '员工" data-team-row="' + i + '" data-team-key="name">' + U.options(staffChoices(m.name||m.employee), m.name || m.employee,null) + '</select>',
+      '<select aria-label="成员' + (i + 1) + '职责" data-team-row="' + i + '" data-team-key="role">' + U.options(roleOptions(m), m.role,null) + '</select><input aria-label="成员'+(i+1)+'其他职责" data-team-row="'+i+'" data-team-key="customRole" value="'+E(m.customRole||'')+'" placeholder="填写职责名称" '+(m.role==='其他'?'':'hidden')+'>',
+      '<input aria-label="成员'+(i+1)+'负责事项" data-team-row="'+i+'" data-team-key="note" value="'+E(m.note||'')+'" placeholder="如住宿资源与入住安排">',
       '<button type="button" class="mice-link" data-team-remove="' + i + '">移除</button>'
     ])); };
-    host.onclick = e => { const b = e.target.closest('[data-team-remove]'); if (b) { read(); members.splice(+b.dataset.teamRemove, 1); draw(); } };
-    form.querySelector('[data-mice-action="flow-team-add"]').onclick = e => { e.stopPropagation(); read(); members.push({ name: D.catalog.staff[0]?.name, role: '操作' }); draw(); };
+    host.onchange=e=>{if(e.target.dataset.teamKey==='role'){read();const n=e.target.parentElement.querySelector('[data-team-key=customRole]');n.hidden=e.target.value!=='其他';}};
+    host.onclick = e => { const b = e.target.closest('[data-team-remove]'); if (b) { read(); members.splice(+b.dataset.teamRemove, 1); draw();form.dispatchEvent(new Event('input',{bubbles:true})); } };
+    form.querySelector('[data-mice-action="flow-team-add"]').onclick = e => { e.stopPropagation(); read(); members.push({ name: D.catalog.staff.find(s=>!members.some(m=>m.name===s.name))?.name||D.catalog.staff[0]?.name, role: '协同计调',note:'协助项目团执行安排' }); draw();form.dispatchEvent(new Event('input',{bubbles:true})); };
     draw();
-    return () => read().filter(m => m.name && m.role).map(m => ({ ...m, start: m.start || form.elements.start.value, end: m.end || form.elements.end.value, activities: m.activities || [] }));
+    return () => read().filter(m => m.name && m.role).map(m => ({ ...m, scopeMode:m.scopeMode||(m.activities?.length?'groups':m.role==='协同计调'?'all':'project'),start: m.start || form.elements.start.value, end: m.end || form.elements.end.value, activities: m.activities || [] }));
   }
   function memberBudget(p,m){const d=window.MiceBudgetModel?.memberAssignment(p,m);return d?M.money(d.costBudget,d.currency):'未分配';}
   function members(p) {
-    return SEC('项目组成员', U.table(['员工／职责', '负责项目团', '参与期间', '负责事项', '费用额度', '操作'], (p.members || []).map((m, i) => [
-      U.lines(E(m.name || m.employee), E(m.role), m.ended ? '已结束参与' : ''),
-      E(m.activities?.length ? m.activities.map(id => S.find('activities', id)?.name || id).join('、') : '项目总体'),
-      E((m.start || p.start) + ' 至 ' + (m.end || p.end)), E(m.note || '—'), memberBudget(p,m),
-      !editable(p) || m.ended ? '—' : A('编辑', 'flow-member-edit', i) + A('结束参与', 'flow-member-end', i)
-    ])), (editable(p) ? B('新增成员', 'flow-member-new', { project: p.id }) : '') + B('导出参与记录', 'flow-member-export', { project: p.id }));
+    return U.summary([['销售负责人',p.sales||'待分配'],['项目负责人',p.owner||'待分配']])+SEC('项目组成员', U.table(['员工／职责', '负责项目团／事项', '参与期间', '费用额度', '操作'], (p.members || []).map((m, i) => [
+      U.lines(E(m.name || m.employee), E(roleLabel(m)), m.ended ? '已结束参与' : ''),
+      U.lines(E(scopeLabel(m)),E(m.note||'未登记负责事项')),
+      U.lines(E(m.start || p.start),'至 '+E(m.end || p.end)), memberBudget(p,m),
+      !editable(p) || m.ended ? A('查看','flow-member-view',i) : A('编辑', 'flow-member-edit', i) + A('结束参与', 'flow-member-end', i)
+    ]),'mice-flow-members-table'), (editable(p) ? B('新增成员', 'flow-member-new', { project: p.id }) : '') + B('导出参与记录', 'flow-member-export', { project: p.id }));
   }
   function memberEdit(index) {
-    const p = project(); if (!editable(p)) return;
-    const old = index === undefined ? null : p.members?.[Number(index)], m = old || { name: '李梅', role: '操作', start: p.start, end: p.end, activities: [] };
-    if (m.ended) return;
-    const acts = D.activities.filter(a => a.projectId === p.id),linked=old&&(window.MiceBudgetModel?.memberAssignment(p,m)||acts.some(a=>a.planner===(m.name||m.employee)));
-    U.drawer(old ? '编辑项目成员' : '新增项目成员', G(F('name', '员工', m.name || m.employee, { options: D.catalog.staff.map(s => s.name),disabled:!!linked }) + F('role', '职责', m.role, { options: [...new Set([...roles, m.role])] }) + F('start', '参与开始', m.start, { type: 'date' }) + F('end', '参与结束', m.end, { type: 'date' })) + SEC('负责项目团', '<p class="mice-muted">未选具体团时，登记为项目总体参与。</p><div class="mice-checklist">' + acts.map(a => '<label><input type="checkbox" name="scope-' + E(a.id) + '" ' + (m.activities?.includes(a.id) ? 'checked' : '') + '>' + E(a.name) + '</label>').join('') + '</div>'), {
-      submit(v, i, x) { if (!editable(p)) return;const name=linked?(m.name||m.employee):v.name;if((!old||name!==(old.name||old.employee))&&(p.members||[]).some(other=>other!==old&&!other.ended&&(other.name||other.employee)===name))return x.errors({name:'该员工已在项目成员中，请编辑原记录'}); const n = { ...m, ...v,name, activities: acts.filter(a => v['scope-' + a.id]).map(a => a.id) }; if (old) { n.history = [...(old.history || []), { name: old.name, role: old.role, note: old.note, start: old.start, end: old.end }]; Object.assign(old, n); } else (p.members ||= []).push(n); S.log(p.id, old ? '编辑项目成员' : '新增项目成员', n.name + '／' + n.role); x.close(); refresh(); }
+    const p = project(); if (!p) return;
+    const old = index === undefined ? null : p.members?.[Number(index)], m = old || { name: D.catalog.staff.find(s=>!(p.members||[]).some(m=>!m.ended&&(m.name||m.employee)===s.name))?.name||D.catalog.staff[0]?.name, role: '协同计调', start: p.start, end: p.end, scopeMode:'all',activities: [],note:'协助项目团执行安排' };
+    const acts = D.activities.filter(a => a.projectId === p.id), readonly=!editable(p)||!!m.ended;
+    const history=()=>m.history?.length?SEC('分工变更记录',U.table(['变更时间','原职责／负责范围','原负责事项'],m.history.map(h=>[E(h.at||'历史记录'),U.lines(E(roleLabel(h)),E(scopeLabel(h))),E(h.note||'—')]),'mice-flow-member-history')):'';
+    if(readonly)return U.drawer('项目成员记录',U.summary([['员工',m.name||m.employee],['职责',roleLabel(m)],['负责范围',scopeLabel(m)],['参与期间',m.start+' 至 '+m.end],['负责事项',m.note||'未登记'],['结束说明',m.endReason||'—']])+history(),{readonly:true,buttons:[],onBack:()=>MiceProjectManagement.members(p.id),backLabel:'返回项目成员'});
+    const scope=m.scopeMode||(m.activities?.length?'groups':'project');
+    U.drawer(old ? '编辑项目成员' : '新增项目成员',
+      SEC('人员与职责',(!old?G(F('staffSearch','查找员工','',{full:true})+F('staffCompany','人员公司','',{options:D.catalog.companies.map(c=>c.name),blank:'全部公司'})+F('staffDepartment','人员部门','',{options:[...new Set(D.catalog.companies.flatMap(c=>c.departments))],blank:'全部部门'})):'')+
+      G(F('name','员工',m.name||m.employee,{options:staffChoices(m.name||m.employee),disabled:!!old,blank:null})+F('role','职责',m.role,{options:roleOptions(m),blank:null})+'<div class="mice-full" data-member-custom '+(m.role==='其他'?'':'hidden')+'>'+F('customRole','其他职责名称',m.customRole||'现场统筹',{full:true})+'</div>'+F('note','负责事项',m.note||'',{type:'textarea',full:true})))+
+      SEC('参与范围',G(F('start','参与开始',m.start,{type:'date'})+F('end','参与结束',m.end,{type:'date'})+F('scopeMode','负责范围',scope,{options:[{value:'project',label:'项目总体事项'},{value:'all',label:'全部项目团'},{value:'groups',label:'指定项目团'}],blank:null,full:true}))+'<div data-member-groups '+(scope==='groups'?'':'hidden')+' class="mice-checklist">'+acts.map(a=>'<label><input type="checkbox" name="scope-'+E(a.id)+'" '+(m.activities?.includes(a.id)?'checked':'')+'>'+E(a.name)+'<span class="mice-muted"> · 主责 '+E(a.planner||'待分配')+'</span></label>').join('')+'</div>')+history(),{
+      onBack:()=>MiceProjectManagement.members(p.id),backLabel:'返回项目成员',
+      onOpen({form,setClean}){
+        form.elements.role.onchange=()=>form.querySelector('[data-member-custom]').hidden=form.elements.role.value!=='其他';
+        form.elements.scopeMode.onchange=()=>form.querySelector('[data-member-groups]').hidden=form.elements.scopeMode.value!=='groups';
+        if(!old){const filter=()=>{const name=form.elements.name.value,company=form.elements.staffCompany.value,department=form.elements.staffDepartment.value,key=form.elements.staffSearch.value.trim();const rows=MiceProjects.staffOptions(company).filter(o=>{const s=MiceProjects.staffProfile(o.value,company);return (!department||Object.entries(s.departments).some(([c,d])=>(!company||c===company)&&d===department))&&(!key||s.label.includes(key));});if(name&&!rows.some(o=>o.value===name))rows.unshift({value:name,label:MiceProjects.staffProfile(name).label+'（已选）'});form.elements.name.innerHTML=U.options(rows,name,null);};for(const key of ['staffSearch','staffCompany','staffDepartment'])form.elements[key].addEventListener('input',filter);}
+        setClean();
+      },
+      submit(v,i,x){
+        if(!editable(p)||old?.ended)return;
+        const name=old?(m.name||m.employee):v.name||m.name,target=old||(p.members||[]).find(r=>!r.ended&&(r.name||r.employee)===name);
+        const n={...(target||m),id:target?.id||S.id('XM'),name,role:v.role||m.role,customRole:v.customRole||'',note:v.note||'',start:v.start||m.start,end:v.end||m.end,scopeMode:v.scopeMode||scope,activities:(v.scopeMode||scope)==='groups'?acts.filter(a=>v['scope-'+a.id]).map(a=>a.id):[]};
+        if(target){n.history=[...(target.history||[]),{name:target.name||target.employee,role:target.role,customRole:target.customRole,note:target.note,start:target.start,end:target.end,scopeMode:target.scopeMode,activities:[...(target.activities||[])],at:new Date().toLocaleString('zh-CN')}];Object.assign(target,n);}else(p.members||=[]).push(n);
+        S.log(p.id,target?'编辑项目成员':'新增项目成员',name+'／'+roleLabel(n)+'／'+scopeLabel(n));x.close();refresh();MiceProjectManagement.members(p.id);
+      }
     });
   }
   function budgetRows(p) {
@@ -173,9 +197,9 @@
   }
   Object.assign(U.actions, {
     'flow-budget': ({ project: pid }) => budgetEdit(pid),
-    'flow-member-new': () => memberEdit(), 'flow-member-edit': ({ id }) => memberEdit(id),
-    'flow-member-end': ({ id }) => { const p = project(), m = p?.members?.[+id]; if (!editable(p) || !m || m.ended) return;const issues=window.MiceBudgetModel?.endAssignmentIssues(D,p,m.name||m.employee)||[];if(issues.length)return U.toast(issues.join('；'),'warning'); U.drawer('结束成员参与', U.summary([['员工', m.name || m.employee], ['职责', m.role]])+'<p class="mice-muted">结束后收回未使用的人员额度，原项目团预算、费用和参与记录继续保留。</p>' + G(F('end', '结束日期', new Date().toLocaleDateString('en-CA'), { type: 'date' }) + F('reason', '交接说明', '本阶段工作完成，历史参与记录保留', { full: true })), { submit(v, i, x) { const issues=window.MiceBudgetModel?MiceBudgetModel.endMember(D,p,m,v.end,v.reason):[];if(issues.length)return x.errors({reason:issues.join('；')});m.ended = true; m.end = v.end; m.endReason = v.reason; S.log(p.id, '结束成员参与', (m.name || m.employee) + '／' + v.reason); x.close(); refresh(); } }); },
-    'flow-member-export': ({ project: pid }) => { const p = project(pid); U.download(p.name + '-项目参与记录.csv', M.csv([['项目', '项目团', '员工', '职责', '参与开始', '参与结束', '移交前后', '负责事项'], ...M.memberRows(p, D.activities)])); },
+    'flow-member-view': ({id}) => memberEdit(id), 'flow-member-new': () => memberEdit(), 'flow-member-edit': ({ id }) => memberEdit(id),
+    'flow-member-end': ({ id }) => { const p = project(), m = p?.members?.[+id]; if (!editable(p) || !m || m.ended) return;const issues=window.MiceBudgetModel?.endAssignmentIssues(D,p,m.name||m.employee)||[];if(issues.length)return U.toast(issues.join('；'),'warning'); U.drawer('结束成员参与', U.summary([['员工', m.name || m.employee], ['职责', roleLabel(m)]])+'<p class="mice-muted">结束后收回未使用的人员额度，原项目团预算、费用和参与记录继续保留。</p>' + G(F('end', '结束日期', new Date().toLocaleDateString('en-CA'), { type: 'date' }) + F('reason', '交接说明', '本阶段工作完成，历史参与记录保留', { full: true })), { submit(v, i, x) { const issues=window.MiceBudgetModel?MiceBudgetModel.endMember(D,p,m,v.end,v.reason):[];if(issues.length)return x.errors({reason:issues.join('；')});m.ended = true; m.end = v.end; m.endReason = v.reason; S.log(p.id, '结束成员参与', (m.name || m.employee) + '／' + v.reason); x.close(); refresh(); } }); },
+    'flow-member-export': ({ project: pid }) => { const p = project(pid); U.download(p.name + '-项目参与记录.csv', M.csv([['项目', '项目团', '员工', '职责', '参与开始', '参与结束', '变更／结束记录', '负责事项'], ...M.memberRows(p, D.activities)])); },
     'flow-oa-link': ({ project: pid }) => contractLink(pid),
     'flow-oa-view': ({ id }) => { const p = project(), f = p?.frameworks?.find(f => f.id === id); if (f) U.drawer('OA回传合同资料', U.summary([['合同', f.number], ['版本', 'V' + f.oaVersion], ['状态', f.status], ['客户', p.customer], ['合同金额', M.money(f.amount, f.currency)], ['金额性质', f.nature], ['回传附件', f.oaFile], ['关联依据', f.basis]]), { readonly: true, buttons: [] }); },
     'flow-invoice': ({ id }) => MiceFinance.invoice(null, { orderId: id }), 'flow-claim': ({ id }) => MiceFinance.claim(null, { orderId: id }),
@@ -183,6 +207,6 @@
     'flow-claim-view': ({ id }) => { const r = S.find('claims', id); if (r) U.drawer('收款认领详情', U.summary([['认领编号', id], ['到账流水', r.flowId], ['状态', r.status], ['认领依据', r.basis]]) + U.table(['订单', '金额', '收款阶段'], r.allocations.map(a => [E(a.orderId), M.money(a.amount, r.currency), E(a.node)])), { readonly: true, buttons: [] }); },
     'flow-invoice-delivery': ({ id }) => delivery(id)
   });
-  window.MiceProjectFlow = { contractFromOA, mode, modeField, setupFields, bindTeam, members, budgets, budgetRows, groupBudgetNote, refresh, receipts, settlementSummary };
+  window.MiceProjectFlow = { contractFromOA, mode, modeField, setupFields, bindTeam, roleLabel, scopeLabel, members, budgets, budgetRows, groupBudgetNote, refresh, receipts, settlementSummary };
   U.ready(bootstrap);
 })();

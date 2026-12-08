@@ -26,7 +26,11 @@ window.MicePrototypeSeed = {
           "北京凯撒",
           "福建凯撒"
         ],
-        "canPlan": true
+        "canPlan": true,
+        "departments": {
+          "北京凯撒": "会奖业务部",
+          "福建凯撒": "厦门会奖部"
+        }
       },
       {
         "name": "李梅",
@@ -36,7 +40,11 @@ window.MicePrototypeSeed = {
         ],
         "canPlan": true,
         "canQuote": true,
-        "quotePermissionBasis": "已有报价岗位授权（原型样例）；项目分工仅限定可办理范围。"
+        "quotePermissionBasis": "已有报价岗位授权（原型样例）；项目分工仅限定可办理范围。",
+        "departments": {
+          "北京凯撒": "会奖业务部",
+          "福建凯撒": "厦门会奖部"
+        }
       },
       {
         "name": "赵磊",
@@ -45,21 +53,30 @@ window.MicePrototypeSeed = {
         ],
         "canPlan": true,
         "canQuote": true,
-        "quotePermissionBasis": "已有报价岗位授权（原型样例）；项目分工仅限定可办理范围。"
+        "quotePermissionBasis": "已有报价岗位授权（原型样例）；项目分工仅限定可办理范围。",
+        "departments": {
+          "北京凯撒": "定制旅游部"
+        }
       },
       {
         "name": "王芳",
         "companies": [
           "北京凯撒"
         ],
-        "canPlan": true
+        "canPlan": true,
+        "departments": {
+          "北京凯撒": "定制旅游部"
+        }
       },
       {
         "name": "陈刚",
         "companies": [
           "北京凯撒"
         ],
-        "canPlan": false
+        "canPlan": false,
+        "departments": {
+          "北京凯撒": "会奖业务部"
+        }
       },
       {
         "name": "周伟",
@@ -67,14 +84,21 @@ window.MicePrototypeSeed = {
           "福建凯撒",
           "北京凯撒"
         ],
-        "canPlan": true
+        "canPlan": true,
+        "departments": {
+          "福建凯撒": "产品中心",
+          "北京凯撒": "会奖业务部"
+        }
       },
       {
         "name": "刘总监",
         "companies": [
           "北京凯撒"
         ],
-        "canPlan": false
+        "canPlan": false,
+        "departments": {
+          "北京凯撒": "会奖业务部"
+        }
       }
     ],
     "customers": [
