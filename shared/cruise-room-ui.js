@@ -2,7 +2,8 @@
 'use strict';
 const M=window.CaesarCruiseRooms,I=window.CaesarCruiseInventory,R=window.CaesarCruiseResources,L=window.CaesarCruiseRoster,X=window.AirOrdersExcel;
 const host=document.getElementById('cruiseRoomPage');if(!host)return;
-const kind=document.body.dataset.cruiseRooms,E=I.esc,F=window.CaesarCruiseFulfillment,params=new URLSearchParams(location.search);
+const pageKind=document.body.dataset.cruiseRooms,E=I.esc,F=window.CaesarCruiseFulfillment,params=new URLSearchParams(location.search);
+let kind=pageKind==='rooms'&&params.get('view')==='preferences'?'preferences':pageKind;
 let scheduleScope=params.get('scheduleNo')||'',orderScope=params.get('orderNo')||'';
 const back=(()=>{try{const u=new URL(params.get('returnTo')||'',location.href);return params.get('returnTo')&&u.origin===location.origin&&/\/(schedules|schedules-detail|orders-detail|schedule-orders-detail)\.html$/.test(u.pathname)?u.href:'';}catch(_){return '';}})();
 let s=M.read(),vs=I.read().voyages,vid=new URLSearchParams(location.search).get('voyage')||s.activeVoyage||M.V,tab='',q='',filter='',layer,draft,form='',dirty=false,priorFocus,batch,stage=0,importFilter='',exportIds=[],exportKeys=[],exportTemplate='voyage';
@@ -30,7 +31,7 @@ const footer=(a,t='保存')=>btn('close','取消','','crp-btn')+'<span class="cr
 function collect(){if(!draft||!layer)return;layer.querySelectorAll('[data-field]').forEach(el=>{if(el.dataset.field!=='teamTarget')draft[el.dataset.field]=el.type==='number'?Number(el.value):el.value;});}
 function save(){M.write(s);dirty=false;render();}
 function match(p){const g=M.groupOf(s,vid,p);return [p.name,p.passport,g.label,g.order,g.room].join(' ').toLowerCase().includes(q.toLowerCase());}
-function shownPeople(){return people().filter(match).filter(p=>!filter||(kind==='preferences'?p.preferences.includes(filter)||p.diet===filter:missingFor(p).includes(filter)));}
+function shownPeople(){return people().filter(match).filter(p=>{if(!filter)return true;if(kind!=='preferences')return missingFor(p).includes(filter);return filter==='special'?p.preferences.length>0||p.diet!=='无':p.preferences.includes(filter)||p.diet===filter;});}
 function roomRows(){return groups().filter(g=>(!q||[g.label,g.order,g.room,names(g)].join(' ').toLowerCase().includes(q.toLowerCase()))&&(!filter||g.cabin===filter)&&(!tab||(tab==='assigned')===!!g.room));}
 function teamKind(){return kind==='boats'?'boat':kind==='dining'?'dining':tab||'bus';}
 function selectedTeams(){return s.teams.filter(t=>t.voyage===vid&&t.kind===teamKind()&&(t.kind!=='bus'||(t.segment||'接船')===(filter||'接船'))&&[t.name,t.place,names(t)].join(' ').toLowerCase().includes(q.toLowerCase()));}
@@ -38,10 +39,11 @@ function toolbar(){if(kind==='rooms')return (editable()?btn('import','房号导�
  if(kind==='preferences')return btn('export-preferences','导出偏好','','crp-btn');
  if(kind==='manifest')return (editable()?btn('receive-orders','接收订单','','crp-btn'):'')+btn('export','名单导出','','crp-btn primary')+(editable()?btn('submission','登记提交','','crp-btn'):'');
  return (editable()?btn('new-team',kind==='dining'?'新增桌位':'新增分组','','crp-btn primary')+(pendingView()?`<button type="button" class="crp-btn" data-rm="assign-pending" data-id=""${pendingIds.length?'':' disabled'}>分配所选${pendingIds.length?'（'+pendingIds.length+'人）':''}</button>`:''):'')+btn('group-export','导出分组','','crp-btn');}
-function filterBar(){const selectors=kind==='rooms'?[['','全部舱型'],...new Set(groups().map(g=>g.cabin))]:kind==='preferences'?[['','全部偏好'],...M.preferences,'素食','清真','过敏']:kind==='manifest'?[['','全部资料'],['护照号','缺护照'],['签证','缺签证'],['照片','缺照片']]:kind==='services'&&teamKind()==='bus'?['接船','送机']:[];
+function filterBar(){const selectors=kind==='rooms'?[['','全部舱型'],...new Set(groups().map(g=>g.cabin))]:kind==='preferences'?[['','全部偏好'],['special','有偏好'],...M.preferences,'素食','清真','过敏']:kind==='manifest'?[['','全部资料'],['护照号','缺护照'],['签证','缺签证'],['照片','缺照片']]:kind==='services'&&teamKind()==='bus'?['接船','送机']:[];
  return '<section class="crp-filter"><div class="crp-conditions">'+(back?link(back,'返回'):'')+`<select class="crm-voyage" id="crmVoyage" aria-label="航次">${options(vs.map(v=>[v.id,`${R.ships.find(x=>x.id===v.ship)?.name||v.ship} · ${v.date}`]),vid)}</select><select id="crmSchedule" aria-label="团期范围">${options([['','全部邮轮团期'],...[...new Set(allGroups().map(g=>g.schedule))].map(x=>[x,x])],scheduleScope)}</select>${orderScope?`<span class="crp-note">本订单 ${E(orderScope)}</span>`:''}<input type="search" id="crmQuery" aria-label="关键词" placeholder="${(['rooms','preferences','manifest'].includes(kind)||pendingView())?'姓名／房号／订单号':'分组／游客／位置'}" value="${E(q)}">`+(selectors.length?`<select id="crmFilter" aria-label="筛选条件">${options(selectors,kind==='services'&&teamKind()==='bus'?(filter||'接船'):filter)}</select>`:'')+btn('search','搜索','','crp-btn')+btn('reset','重置','','crp-btn')+'</div><div class="crp-toolbar">'+toolbar()+'</div></section>';}
-function roomsView(){return tabs([['','全部',groups().length],['unassigned','待分房',groups().filter(g=>!g.room).length],['assigned','已分房',groups().filter(g=>g.room).length]],tab)+table(['同舱组／订单','入住客人','舱型／人数','船方房号','客人偏好','操作'],roomRows().map(g=>[E(g.label)+sub(g.order),E(names(g))+sub(g.relation),E(g.cabin)+' / '+g.members.length+'人',E(g.room||'待分房'),E([...new Set(g.members.flatMap(id=>person(id).preferences))].join('、')||'—'),'<div>'+btn('room-detail','详情',g.id)+(editable()?btn('assign',g.room?'换房':'分房',g.id):'')+'</div>']),[190,0,110,110,180,110],960);}
-function prefsView(){return tabs([['','全部',people().length],['special','有偏好',people().filter(p=>p.preferences.length||p.diet!=='无').length]],tab)+table(['客人／同舱组','房间偏好','同行关系','特殊饮食','操作'],shownPeople().filter(p=>!tab||p.preferences.length||p.diet!=='无').map(p=>{const g=M.groupOf(s,vid,p);return [E(p.name)+sub(g.label),E(p.preferences.join('、')||'无'),E(g.relation)+sub(names(g)),E(p.diet)+sub(p.allergy),btn('person',editable()?'维护':'详情',p.id)];}),[190,0,220,200,80],880);}
+function roomTabs(){const rows=groups();return tabs([['','全部',rows.length],['unassigned','待分房',rows.filter(g=>!g.room).length],['assigned','已分房',rows.filter(g=>g.room).length],['preferences','客人偏好']],kind==='preferences'?'preferences':tab);}
+function roomsView(){return roomTabs()+table(['同舱组／订单','入住客人','舱型／人数','船方房号','客人偏好','操作'],roomRows().map(g=>[E(g.label)+sub(g.order),E(names(g))+sub(g.relation),E(g.cabin)+' / '+g.members.length+'人',E(g.room||'待分房'),E([...new Set(g.members.flatMap(id=>person(id).preferences))].join('、')||'—'),'<div>'+btn('room-detail','详情',g.id)+(editable()?btn('assign',g.room?'换房':'分房',g.id):'')+'</div>']),[190,0,110,110,180,110],960);}
+function prefsView(){return roomTabs()+table(['客人／同舱组','房间偏好','同行关系','特殊饮食','操作'],shownPeople().map(p=>{const g=M.groupOf(s,vid,p);return [E(p.name)+sub(g.label),E(p.preferences.join('、')||'无'),E(g.relation)+sub(names(g)),E(p.diet)+sub(p.allergy),btn('person',editable()?'维护':'详情',p.id)];}),[190,0,220,200,80],880);}
 function manifestView(){let body;if(tab==='submitted')body=table(['提交批次／时间','名单版本','人数／资料缺口','提交结果／后续变更','操作'],s.submissions.filter(r=>r.voyage===vid&&[r.id,r.reference,r.receiver].join(' ').includes(q)).map(r=>[E(r.id)+sub(r.at),E(r.template)+sub(r.exportId),r.count+' 人 / '+r.missing+' 人',E(r.shipStatus||'待船方确认')+sub(r.reference)+sub((()=>{const d=M.manifestDiff(s,s.exports.find(x=>x.id===r.exportId));return d.unknown?'原提交待核对':d.changed?'需补报 '+d.changed+'人':'与当前资料一致';})()),btn('submission-detail','详情',r.id)]),[210,230,140,0,80],900);else body=table(['客人／同舱组','订单／团期','舱型／房号','护照／签证／照片','资料齐全度','操作'],shownPeople().filter(p=>tab!=='missing'||missingFor(p).length).map(p=>{const g=M.groupOf(s,vid,p),missing=missingFor(p);return [E(p.name)+sub(g.label),E(g.order)+sub(g.schedule),E(g.cabin)+' / '+E(g.room||'待分房'),E(p.passport||'缺护照')+sub('签证'+p.visa+' / 照片'+p.photo),missing.length?badge('缺 '+missing.join('、')):badge('已齐',true),btn('person',editable()?'资料':'详情',p.id)];}),[160,185,120,190,0,80],1000);
  return tabs([['','客人名单',people().length],['missing','资料待补',people().filter(p=>missingFor(p).length).length],['submitted','提交记录',s.submissions.filter(r=>r.voyage===vid).length]],tab)+body;}
 const pendingView=()=>kind==='services'?groupView==='pending':tab==='pending';
@@ -137,7 +139,19 @@ async function act(a,id){
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){e.preventDefault();Promise.resolve(act(b.dataset.rm,b.dataset.id)).catch(error);return;}const m=e.target.closest('[data-member-view]');if(m&&layer?.contains(m)){memberView=m.dataset.memberView;updateTeamSelection();return;}
  const gv=e.target.closest('[data-group-view]');if(gv&&host.contains(gv)){groupView=gv.dataset.groupView;pendingIds=[];render();return;}
- const t=e.target.closest('[data-tab]');if(t&&host.contains(t)){tab=t.dataset.tab;groupView='';pendingIds=[];render();}});
+ const t=e.target.closest('[data-tab]');if(t&&host.contains(t)){
+  const nextTab=t.dataset.tab;
+  if(pageKind==='rooms'){
+   const nextKind=nextTab==='preferences'?'preferences':'rooms';
+   if(nextKind!==kind){
+    kind=nextKind;filter='';
+    const url=new URL(location.href);
+    if(kind==='preferences')url.searchParams.set('view','preferences');else url.searchParams.delete('view');
+    window.history.replaceState(null,'',url);
+   }
+  }
+  tab=nextTab==='preferences'?'':nextTab;groupView='';pendingIds=[];render();
+ }});
 document.addEventListener('input',e=>{if(layer?.contains(e.target)&&e.target.matches('[data-field]')&&!['exportTemplate','exportScope','importMode'].includes(e.target.dataset.field)){dirty=true;}});
 document.addEventListener('change',async e=>{const el=e.target;try{
  if(el.id==='crmSchedule'){scheduleScope=el.value;orderScope='';pendingIds=[];render();return;}

@@ -18,10 +18,22 @@
   function reportDestination(input) {
     const url = new URL(input.href), params = url.searchParams;
     // Retired navigation targets resolve to the surviving business entry.
-    if (/\/cruise\/(price-calendar|voyage-calendar)\.html$/.test(url.pathname)) {
-      const pricing = url.pathname.endsWith('/price-calendar.html');
-      url.pathname = url.pathname.replace(/(price-calendar|voyage-calendar)\.html$/, 'voyages.html');
-      if (pricing && params.has('voyage')) params.set('action', 'price');
+    const retiredCruise = url.pathname.match(/\/cruise\/(voyages|price-calendar|voyage-calendar|procurement-receipts|inventory-transfers|inventory-locks|guest-preferences)\.html$/)?.[1];
+    if (retiredCruise) {
+      let target = 'inventory';
+      if (retiredCruise === 'procurement-receipts') {
+        target = 'procurement-orders';
+        if (params.has('id')) params.set('receipt', params.get('id'));
+        params.delete('id');
+      } else if (retiredCruise === 'guest-preferences') {
+        target = 'room-assignments';
+        params.set('view', 'preferences');
+      } else if (['voyages', 'voyage-calendar'].includes(retiredCruise) && !params.has('id') && !params.has('voyage') && !params.has('action')) {
+        target = 'procurement-orders';
+      } else if (retiredCruise === 'price-calendar' && params.has('voyage')) {
+        params.set('action', 'price');
+      }
+      url.pathname = url.pathname.replace(/[^/]+\.html$/, target + '.html');
     }
     if (url.pathname.endsWith('/tour/resource-procurement-inventory.html') && (params.get('kind') === 'train' || (params.get('contractNo') || '').startsWith('TRN'))) {
       return new URL('schedules.html?type=train', url);
@@ -161,21 +173,14 @@
       title: "邮轮中心",
       icon: "ship",
       children: [
-        { title: "舱位采购", children: [
-          { title: "采购合同", href: "cruise/procurement-contracts.html" },
-          { title: "采购订单", href: "cruise/procurement-orders.html" },
-          { title: "采购入库", href: "cruise/procurement-receipts.html" },
-        ] },
         { title: "航次库存", children: [
-          { title: "航次管理", href: "cruise/voyages.html" },
+          { title: "采购合同", href: "cruise/procurement-contracts.html" },
+          { title: "航次管理", href: "cruise/procurement-orders.html" },
           { title: "库存管理", href: "cruise/inventory.html" },
-          { title: "虚拟库存池", href: "cruise/inventory-pools.html" },
-          { title: "库存调拨", href: "cruise/inventory-transfers.html" },
-          { title: "锁定释放", href: "cruise/inventory-locks.html" },
+          { title: "共享库存", href: "cruise/inventory-pools.html" },
         ] },
         { title: "分房管理", children: [
           { title: "房号管理", href: "cruise/room-assignments.html" },
-          { title: "客人偏好", href: "cruise/guest-preferences.html" },
           { title: "名单管理", href: "cruise/passenger-manifests.html" },
           { title: "救生艇分组", href: "cruise/lifeboat-groups.html" },
           { title: "用餐分配", href: "cruise/dining-assignments.html" },
@@ -765,7 +770,7 @@
     "mice/subproject.html": { href: "mice/projects.html", title: "子项目详情", preserveQuery: true },
     "mice/tour.html": { href: "mice/tours.html", title: "会奖单团详情", preserveQuery: true },
     "mice/tour-edit.html": { href: "mice/tours.html", title: "新建会奖单团", preserveQuery: true },
-    "tour/resource-procurement-inventory.html?kind=cruise": { href: "cruise/procurement-receipts.html", title: "舱位库存", tabHref: "tour/resource-procurement-inventory.html?kind=cruise" },
+    "tour/resource-procurement-inventory.html?kind=cruise": { href: "cruise/inventory.html", title: "舱位库存", tabHref: "tour/resource-procurement-inventory.html?kind=cruise" },
     "member/member-detail.html": { href: "member/members.html", title: "会员详情", preserveQuery: true },
     "marketing/issue-create.html": { href: "marketing/coupon-issue.html", title: "发券任务", preserveQuery: true },
     "marketing/activity-edit.html": { href: "marketing/activities.html", title: new URLSearchParams(location.search).has("id") ? "编辑活动" : "新建活动", preserveQuery: true },
@@ -1321,14 +1326,14 @@
   function readTabs(storageKey) {
     try {
       const tabs = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      const archived = ['cruise/price-calendar.html','cruise/voyage-calendar.html','member/partner-benefits.html','customer/list.html', 'customer/detail.html', 'customer/customers-detail.html', 'customer/member-rules.html', 'customer/member-rule-config.html', 'marketing/campaigns.html', 'marketing/campaign-edit.html', 'marketing/coupons.html', 'marketing/coupon-edit.html', 'marketing/issue-center.html', 'marketing/issue-detail.html', 'marketing/marketing-analysis.html', 'data/performance-reports-legacy.html', 'data/finance-dashboard-v2.html', 'data/finance-dashboard-v3.html', 'data/product-analysis.html', 'mice/billing.html'];
+      const archived = ['cruise/price-calendar.html','cruise/voyage-calendar.html','cruise/voyages.html','cruise/procurement-receipts.html','cruise/inventory-transfers.html','cruise/inventory-locks.html','cruise/guest-preferences.html','member/partner-benefits.html','customer/list.html', 'customer/detail.html', 'customer/customers-detail.html', 'customer/member-rules.html', 'customer/member-rule-config.html', 'marketing/campaigns.html', 'marketing/campaign-edit.html', 'marketing/coupons.html', 'marketing/coupon-edit.html', 'marketing/issue-center.html', 'marketing/issue-detail.html', 'marketing/marketing-analysis.html', 'data/performance-reports-legacy.html', 'data/finance-dashboard-v2.html', 'data/finance-dashboard-v3.html', 'data/product-analysis.html', 'mice/billing.html'];
       const reportTitles = Object.fromEntries(menu.find(item => item.title === '数据中心').children.flatMap(group => group.children.map(item => [item.href, item.title])));
       const centerTitles = {};
       const collectCenterTitles = (items) => items.forEach(item => {
         if (item.href) centerTitles[item.href] = item.title;
         if (item.children) collectCenterTitles(item.children);
       });
-      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心"].includes(item.title)));
+      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心"].includes(item.title)));
       if (!Array.isArray(tabs)) return [];
       const migrated = tabs.filter(tab => tab && typeof tab.href === 'string' && !archived.includes(tab.href.split('?')[0]) && !(tab.href.startsWith('tour/resource-procurement-inventory.html') && (new URLSearchParams(tab.href.split('?')[1] || '').get('kind') === 'train' || (new URLSearchParams(tab.href.split('?')[1] || '').get('contractNo') || '').startsWith('TRN')))).map(tab => {
         if (tab.href.split('?')[0] === 'marketing/coupon-rules.html') {
