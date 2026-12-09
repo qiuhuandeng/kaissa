@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>会奖 - 凯撒旅游</title>
+  <link rel="stylesheet" href="../../shared/style.css">
+</head>
+<body>
+  <script src="mice-model.js"></script>
+  <script>
+    (() => {
+      const query = new URLSearchParams(location.search);
+      const model = window.MiceModel;
+      const state = model.load();
+      const invoice = model.find(state.invoices, query.get('invoice'));
+      const linkedTour = invoice?.rows.find(line => model.find(state.tours, line.tour));
+      if (linkedTour) {
+        location.replace('tour.html?' + new URLSearchParams({ id: linkedTour.tour, invoice: invoice.id }));
+        return;
+      }
+      const [type, id] = (query.get('scope') || '').split(':');
+      const sub = model.find(state.subs, query.get('sub'));
+      if (sub && (!id || (type === 'p' && sub.project === id))) {
+        location.replace('subproject.html?' + new URLSearchParams({ id: sub.id }));
+      } else if (type === 'p' && model.find(state.projects, id)) {
+        location.replace('project.html?' + new URLSearchParams({ id }));
+      } else if (type === 't' && model.find(state.tours, id)) {
+        location.replace('tour.html?' + new URLSearchParams({ id }) + '#mi-billing');
+      } else {
+        location.replace('projects.html');
+      }
+    })();
+  </script>
+  <noscript><a href="projects.html">打开会奖项目列表</a></noscript>
+</body>
+</html>

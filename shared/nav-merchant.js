@@ -130,10 +130,19 @@
     {
       title: "单团会奖",
       icon: "users",
+      hidden: true,
       children: [
         { title: "单团项目", href: "tour/product-custom-list.html" },
         { title: "项目团控", href: "tour/schedules.html?mice=1" },
         { title: "项目采购", href: "tour/fulfillment-cost.html?mice=1" },
+      ],
+    },
+    {
+      title: "会奖",
+      icon: "target",
+      children: [
+        { title: "会奖项目", href: "mice/projects.html" },
+        { title: "会奖单团", href: "mice/tours.html" },
       ],
     },
     {
@@ -510,6 +519,7 @@
         { title: "财务设置", href: "finance/finance-currency.html" },
         { title: "通知模板", href: "system/notice-templates.html" },
         { title: "航服设置", href: "system/air-settings.html" },
+        { title: "会奖设置", href: "mice/settings.html" },
       ],
     },
   ];
@@ -751,6 +761,10 @@
   }
 
   const pageOwners = {
+    "mice/project.html": { href: "mice/projects.html", title: "会奖项目详情", preserveQuery: true },
+    "mice/subproject.html": { href: "mice/projects.html", title: "子项目详情", preserveQuery: true },
+    "mice/tour.html": { href: "mice/tours.html", title: "会奖单团详情", preserveQuery: true },
+    "mice/tour-edit.html": { href: "mice/tours.html", title: "新建会奖单团", preserveQuery: true },
     "tour/resource-procurement-inventory.html?kind=cruise": { href: "cruise/procurement-receipts.html", title: "舱位库存", tabHref: "tour/resource-procurement-inventory.html?kind=cruise" },
     "member/member-detail.html": { href: "member/members.html", title: "会员详情", preserveQuery: true },
     "marketing/issue-create.html": { href: "marketing/coupon-issue.html", title: "发券任务", preserveQuery: true },
@@ -1307,7 +1321,7 @@
   function readTabs(storageKey) {
     try {
       const tabs = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      const archived = ['cruise/price-calendar.html','cruise/voyage-calendar.html','member/partner-benefits.html','customer/list.html', 'customer/detail.html', 'customer/customers-detail.html', 'customer/member-rules.html', 'customer/member-rule-config.html', 'marketing/campaigns.html', 'marketing/campaign-edit.html', 'marketing/coupons.html', 'marketing/coupon-edit.html', 'marketing/issue-center.html', 'marketing/issue-detail.html', 'marketing/marketing-analysis.html', 'data/performance-reports-legacy.html', 'data/finance-dashboard-v2.html', 'data/finance-dashboard-v3.html', 'data/product-analysis.html'];
+      const archived = ['cruise/price-calendar.html','cruise/voyage-calendar.html','member/partner-benefits.html','customer/list.html', 'customer/detail.html', 'customer/customers-detail.html', 'customer/member-rules.html', 'customer/member-rule-config.html', 'marketing/campaigns.html', 'marketing/campaign-edit.html', 'marketing/coupons.html', 'marketing/coupon-edit.html', 'marketing/issue-center.html', 'marketing/issue-detail.html', 'marketing/marketing-analysis.html', 'data/performance-reports-legacy.html', 'data/finance-dashboard-v2.html', 'data/finance-dashboard-v3.html', 'data/product-analysis.html', 'mice/billing.html'];
       const reportTitles = Object.fromEntries(menu.find(item => item.title === '数据中心').children.flatMap(group => group.children.map(item => [item.href, item.title])));
       const centerTitles = {};
       const collectCenterTitles = (items) => items.forEach(item => {
@@ -2073,6 +2087,11 @@
 
   function navigateTo(href) {
     const target = resolveNavigationTarget(href);
+    const source = currentRouteUrl || new URL(window.location.href);
+    if ([target, source].some(url => fileFromUrl(url).startsWith("mice/"))) {
+      window.location.href = target.href;
+      return;
+    }
     const contractRoutes = ["sales/contracts.html", "sales/contract-prepare.html"];
     // These pages need a fresh source context and their ordered external dependencies.
     const projectRoutes = ["tour/fulfillment-cost.html", "system/air-settings.html", "finance/finance-nc.html", "tour/air-charters.html", "tour/air-charter-detail.html", "finance/air-reconciliation.html", "finance/air-funds.html", "tour/air-changes.html", "finance/air-settlement.html", "approval/approvals.html", "tour/air-orders.html", "tour/air-order-edit.html", "tour/air-order-detail.html", "tour/air-import.html", "tour/product-custom-list.html", "tour/product-custom-detail.html", "tour/schedules.html?mice=1", "tour/schedules-detail.html?mice=1", "finance/finance-invoice.html"];
