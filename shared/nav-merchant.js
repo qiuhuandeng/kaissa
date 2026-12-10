@@ -197,6 +197,16 @@
         { title: "票务导入", href: "tour/air-import.html" },
         { title: "退改处理", href: "tour/air-changes.html" },
         { title: "包机项目", href: "tour/air-charters.html" },
+        {
+          title: "航服财务",
+          children: [
+            { title: "航服资金", href: "finance/air-funds.html" },
+            { title: "航服结算", href: "finance/air-settlement.html" },
+            { title: "航服对账", href: "finance/air-reconciliation.html" },
+            { title: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
+            { title: "航服核算", href: "finance/finance-nc.html?business=airclose" },
+          ],
+        },
       ],
     },
     {
@@ -435,16 +445,6 @@
             { title: "资金池", href: "finance/finance-fund-pool.html" },
             { title: "资金调拨", href: "finance/finance-control.html?view=fund-transfer" },
             { title: "发票管理", href: "finance/finance-invoice.html" },
-          ],
-        },
-        {
-          title: "航服财务",
-          children: [
-            { title: "航服资金", href: "finance/air-funds.html" },
-            { title: "航服结算", href: "finance/air-settlement.html" },
-            { title: "航服对账", href: "finance/air-reconciliation.html" },
-            { title: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
-            { title: "航服核算", href: "finance/finance-nc.html?business=airclose" },
           ],
         },
         { title: "NC推送", href: "finance/finance-nc.html" },
