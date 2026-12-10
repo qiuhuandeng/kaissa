@@ -192,19 +192,19 @@
       title: "航服中心",
       icon: "plane",
       children: [
-        { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
         { title: "机票订单", href: "tour/air-orders.html" },
         { title: "票务导入", href: "tour/air-import.html" },
         { title: "退改处理", href: "tour/air-changes.html" },
+        { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
         { title: "包机项目", href: "tour/air-charters.html" },
         {
           title: "航服财务",
           children: [
-            { title: "航服资金", href: "finance/air-funds.html" },
-            { title: "航服结算", href: "finance/air-settlement.html" },
-            { title: "航服对账", href: "finance/air-reconciliation.html" },
-            { title: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
-            { title: "航服核算", href: "finance/finance-nc.html?business=airclose" },
+            { title: "收付款", href: "finance/air-funds.html" },
+            { title: "业务结算", tabTitle: "航服结算", href: "finance/air-settlement.html" },
+            { title: "对账管理", href: "finance/air-reconciliation.html" },
+            { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
+            { title: "核算准备", href: "finance/finance-nc.html?business=airclose" },
           ],
         },
       ],
@@ -1330,10 +1330,10 @@
       const reportTitles = Object.fromEntries(menu.find(item => item.title === '数据中心').children.flatMap(group => group.children.map(item => [item.href, item.title])));
       const centerTitles = {};
       const collectCenterTitles = (items) => items.forEach(item => {
-        if (item.href) centerTitles[item.href] = item.title;
+        if (item.href) centerTitles[item.href] = item.tabTitle || item.title;
         if (item.children) collectCenterTitles(item.children);
       });
-      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心"].includes(item.title)));
+      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心", "航服中心"].includes(item.title)));
       if (!Array.isArray(tabs)) return [];
       const migrated = tabs.filter(tab => tab && typeof tab.href === 'string' && !archived.includes(tab.href.split('?')[0]) && !(tab.href.startsWith('tour/resource-procurement-inventory.html') && (new URLSearchParams(tab.href.split('?')[1] || '').get('kind') === 'train' || (new URLSearchParams(tab.href.split('?')[1] || '').get('contractNo') || '').startsWith('TRN')))).map(tab => {
         if (tab.href.split('?')[0] === 'marketing/coupon-rules.html') {
@@ -1370,7 +1370,7 @@
 
   function createPageTabs(active, file) {
     const storageKey = "caesar-merchant-tabs";
-    const title = active ? active.currentTitle || active.item.title : file;
+    const title = active ? active.currentTitle || active.item.tabTitle || active.item.title : file;
     const currentHref = active && active.tabHref ? active.tabHref : file;
     const current = { title, href: currentHref };
     const tabs = readTabs(storageKey);
