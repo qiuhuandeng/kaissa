@@ -539,6 +539,11 @@
   <script src="../../shared/cruise-finance-model.js"></script>
   <script src="../../shared/cruise-prepayment.js"></script>
   <script>CruisePrepayment.mount();</script>
+  <script src="../../shared/cruise-purchase-model.js"></script>
+  <script src="../../shared/cruise-closeout-model.js"></script>
+  <script src="../../shared/cruise-contract-payments.js"></script>
+  <script src="../../shared/cruise-contract-prepayment-ui.js"></script>
+  <script>CruiseContractPrepaymentUI.mount();</script>
   <script src="../../shared/supplier-prepayment-return-model.js"></script>
   <script src="../../shared/supplier-prepayment-return.js"></script>
   <script>
@@ -793,6 +798,7 @@
           return '<div class="timeline-item"><div class="timeline-title">' + escapeHtml(item[0]) + '</div><div class="timeline-desc">' + escapeHtml(item[1]) + '</div></div>';
         }).join('');
         CruisePrepayment.detail(row);
+        CruiseContractPrepaymentUI.detail(row);
       }
 
       function actionForStatus(status) {
@@ -834,6 +840,8 @@
       }
 
       function actionHtml(row) {
+        var contractActions=CruiseContractPrepaymentUI.actions(row);
+        if(contractActions!==null)return contractActions;
         var cruiseActions = CruisePrepayment.actions(row);
         if (cruiseActions !== null) return cruiseActions;
         var action = actionForRow(row);
@@ -1029,6 +1037,7 @@
         if (activeAction === 'diff') document.getElementById('workSubmitButton').textContent = '确认处理';
         workDrawer.classList.toggle("cruise-finance-open", CruisePrepayment.match(row));
         CruisePrepayment.work(row, activeAction);
+        CruiseContractPrepaymentUI.work(row,activeAction);
         openLayer(workDrawer);
       }
 
@@ -1059,6 +1068,16 @@
 
       function confirmWork() {
         if (!activeRow) return;
+        if(CruiseContractPrepaymentUI.manages(activeRow)){
+          try {
+            CruiseContractPrepaymentUI.submit(activeRow,activeAction);
+            closeLayer(workDrawer);updateRowCells(activeRow);updateCounts();
+            if(activeStatus!=='全部'&&activeStatus!==activeRow.dataset.status)switchStatus(activeRow.dataset.status);
+            else applyFilters();
+            notify('合同预付处理已记录');
+          }catch(error){notify(error.message,'error');}
+          return;
+        }
         if (CruisePrepayment.match(activeRow)) {
           try {
             CruisePrepayment.submit(activeRow, activeAction);
@@ -1149,7 +1168,8 @@
         var row = rows.find(function (item) { return rowText(item).indexOf(query) >= 0; });
         if (!row) return;
         switchStatus(row.dataset.status);
-        openDetail(row);
+        if(CruiseContractPrepaymentUI.manages(row)&&!window.caesarUI)window.addEventListener('load',function(){openDetail(row);},{once:true});
+        else openDetail(row);
       }
 
       document.addEventListener('click', function (event) {

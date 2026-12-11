@@ -2,14 +2,34 @@
 <html lang="zh-CN">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>航次管理 - 凯撒旅游</title>
-<link rel="stylesheet" href="../../shared/style.css"><link rel="stylesheet" href="../../shared/cruise-purchase.css"><link rel="stylesheet" href="../../shared/cruise-closeout.css"></head>
-<body data-cruise-purchase="orders">
+<link rel="stylesheet" href="../../shared/style.css">
+<link rel="stylesheet" href="../../shared/cruise-purchase.css">
+<link rel="stylesheet" href="../../shared/cruise-inventory.css">
+<link rel="stylesheet" href="../../shared/cruise-closeout.css"></head>
+<body data-cruise-inventory="voyages">
 <script src="../../shared/nav-merchant.js"></script>
-<section id="cruisePurchasePage" class="crp-page" aria-label="航次管理"></section>
+<section id="cruiseInventoryPage" class="crp-page cvi-page" aria-label="航次管理"></section>
+<script>
+  {
+    const params = new URLSearchParams(location.search);
+    const purchaseView = params.get('view') === 'orders' || params.has('create') ||
+      params.has('receipt') || /^PO-/.test(params.get('id') || '');
+    if (purchaseView) {
+      delete document.body.dataset.cruiseInventory;
+      document.body.dataset.cruisePurchase = 'orders';
+      const page = document.getElementById('cruiseInventoryPage');
+      page.id = 'cruisePurchasePage';
+      page.classList.remove('cvi-page');
+      page.setAttribute('aria-label', '采购办理');
+    }
+  }
+</script>
 <script src="../../shared/cruise-resource-catalog.js"></script>
 <script src="../../shared/cruise-purchase-model.js"></script>
+<script src="../../shared/cruise-inventory-model.js"></script>
 <script src="../../shared/cruise-finance-model.js"></script>
 <script src="../../shared/cruise-closeout-model.js"></script>
 <script src="../../shared/cruise-closeout-ui.js"></script>
 <script src="../../shared/cruise-purchase-ui.js"></script>
+<script src="../../shared/cruise-inventory-ui.js"></script>
 </body></html>

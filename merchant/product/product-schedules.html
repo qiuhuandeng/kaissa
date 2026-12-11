@@ -11,6 +11,8 @@
   <script src="../../shared/schedule-route-catalog.js"></script>
   <script src="../../shared/cruise-purchase-model.js"></script>
   <script src="../../shared/cruise-inventory-model.js"></script>
+  <script src="../../shared/cruise-sales-supply.js"></script>
+  <script src="../../shared/cruise-schedule-addons.js"></script>
 
   <main class="product-schedule-page">
     <section class="page-workbar product-schedule-workbar">
@@ -108,7 +110,7 @@
               <th id="scheduleCodeHead">团期编号</th>
               <th>使用线路</th>
               <th>出发/回团</th>
-              <th>报名截止</th>
+              <th id="productScheduleDeadlineHead">报名截止</th>
               <th>名额/已售</th>
               <th>对客价</th>
               <th>状态</th>
@@ -128,6 +130,19 @@
   <div id="productScheduleBatchDrawerHost" class="product-schedule-batch-drawer-host" hidden aria-hidden="true">
     <iframe id="productScheduleBatchDrawerFrame" class="product-schedule-batch-drawer-frame" title="新建团期"></iframe>
   </div>
+  <dialog id="cruisePassengerLimit" class="modal-content" aria-labelledby="cruisePassengerLimitTitle" style="width:min(480px, calc(100% - 32px))">
+    <form method="dialog">
+      <div class="modal-header"><h2 id="cruisePassengerLimitTitle" class="modal-title">调整产品人数</h2></div>
+      <div class="modal-body">
+        <p id="cruisePassengerLimitContext" class="text-muted"></p>
+        <div class="form-grid">
+          <label class="form-label">报名人数上限<input id="cruiseRegistrationLimit" class="form-control" type="number" min="0" placeholder="不限"></label>
+          <label class="form-label">机票人数上限<input id="cruiseFlightLimit" class="form-control" type="number" min="0" placeholder="不限"></label>
+        </div>
+      </div>
+      <div class="modal-footer"><button type="submit" class="btn btn-secondary" formnovalidate value="cancel">取消</button><button type="submit" class="btn btn-primary" value="save">保存</button></div>
+    </form>
+  </dialog>
 
   <script>
     (function () {
@@ -173,6 +188,9 @@
       }
       var productNameParam = params.get("productName") || params.get("product") || "欧洲十国经典游";
       var typeParam = params.get("type") || "";
+      var cruiseProductParam = params.get("cruiseProduct") || "";
+      var cruiseProductRecord = window.CaesarCruiseInventory.products.find(function (row) { return row.id === cruiseProductParam; });
+      var cruiseSales = window.CaesarCruiseSalesSupply;
       var routeParam = params.get("route") || params.get("routeName") || "";
       var activeRoute = routeParam || "__all";
 
@@ -191,6 +209,16 @@
         return productMatches(route) && typeMatches(route);
       });
 
+      if (!routes.length && typeParam === "cruise") {
+        var cruiseProfile = catalog.find(function (route) { return route.typeKey === "cruise"; });
+        if (cruiseProfile) routes = [Object.assign({}, cruiseProfile, {
+          product:cruiseProductRecord?.name || productNameParam,
+          productTitle:cruiseProductRecord?.name || productNameParam,
+          route:cruiseProductRecord?.name || cruiseProfile.route,
+          departure:cruiseProductRecord?.origin || cruiseProfile.departure,
+          schedules:[]
+        })];
+      }
       if (!routes.length) {
         routes = catalog.filter(function (route) { return productMatches(route); });
       }
@@ -226,8 +254,31 @@
       });
 
       if(profile.typeKey==='cruise'){
-        const M=window.CaesarCruiseInventory,state=M.read(),productId=new URLSearchParams(location.search).get('cruiseProduct')||'BJ';
-        state.voyages.filter(v=>v.ship==='ideal'&&v.products.includes(productId)&&['预售','在售','截止'].includes(v.status)).forEach(v=>{const stocks=state.stocks.filter(st=>st.voyage===v.id),counts=stocks.map(st=>M.count(state,st)),price=stocks.find(st=>!st.priceReady||st.priceReady['B2C零售价'])?.prices['B2C零售价'];schedules.push({code:v.id,route:profile.route,routeCode:profile.routeCode,product:profile.product,productTitle:profile.productTitle,type:profile.type,typeKey:'cruise',batchType:'邮轮航次',depart:v.date,back:v.back,deadline:'按航次约定',stock:counts.reduce((n,x)=>n+x.total,0),sold:counts.reduce((n,x)=>n+x.used,0),price:price?'¥'+price.first.toLocaleString():'待定价',status:v.status==='截止'?'已停售':v.status==='预售'?'筹备中':'销售中',execution:'未开始',unit:'间',voyage:v.id,cruiseProduct:productId});});
+        document.getElementById('productScheduleDeadlineHead').textContent='收客及资料截止';
+        const M=window.CaesarCruiseInventory,state=M.read(),productId=cruiseProductParam||'BJ';
+        const saved=window.CaesarCruiseScheduleAddons.schedules().filter(row=>row.product===productId);
+        function addCruiseEntry(v,record) {
+          const stocks=state.stocks.filter(st=>st.voyage===v.id&&cruiseSales.isOffered(st));
+          const counts=stocks.map(st=>M.count(state,st));
+          const quote=cruiseSales.context({voyage:v.id,product:productId,schedule:record?.id},state);
+          const price=stocks.map(stock=>cruiseSales.rates(quote,stock.code)).find(Boolean);
+          const item={code:record?.id||v.id,route:record?.item?.route||profile.route,routeCode:profile.routeCode,
+            product:profile.product,productTitle:profile.productTitle,type:profile.type,typeKey:'cruise',batchType:'邮轮航次',
+            depart:record?.departure||v.date,back:record?.returnDate||v.back,
+            deadline:record?.registrationDeadline||'—',documentsDeadline:record?.documentsDeadline||'—',
+            stock:counts.reduce((n,x)=>n+x.total,0),sold:counts.reduce((n,x)=>n+x.used,0),
+            price:price?'¥'+(price.adult??price.first).toLocaleString():'待定价',
+            status:v.status==='截止'?'已停售':v.status==='预售'?'筹备中':'销售中',
+            execution:'未开始',unit:'间',voyage:v.id,cruiseProduct:productId,salesSchedule:Boolean(record)};
+          const index=schedules.findIndex(row=>row.code===item.code);
+          if(index<0)schedules.push(item);
+          else schedules[index]={...schedules[index],...item};
+        }
+        state.voyages.filter(v=>v.products.includes(productId)&&['预售','在售','截止'].includes(v.status)).forEach(v=>{
+          const rows=saved.filter(row=>row.voyage===v.id);
+          if(rows.length)rows.forEach(row=>addCruiseEntry(v,row));
+          else addCruiseEntry(v);
+        });
       }
       function setText(id, value) {
         var el = document.getElementById(id);
@@ -235,6 +286,7 @@
       }
 
       function detailHref(item) {
+        if(item.voyage&&!item.salesSchedule)return "../cruise/procurement-orders.html?id="+encodeURIComponent(item.voyage);
         var query = new URLSearchParams();
         query.set("source", "product");
         if(item.voyage){query.set("voyage",item.voyage);query.set("date",item.depart);query.set("cruiseProduct",item.cruiseProduct);}
@@ -334,11 +386,11 @@
             '  <td><div class="table-cell-main"><strong>' + escapeHtml(item.code) + '</strong><span>' + escapeHtml(objectName(item.batchType)) + '</span></div></td>',
             '  <td><div class="table-cell-main"><strong>' + escapeHtml(item.route) + '</strong><span>' + escapeHtml(item.productTitle || item.product) + '</span></div></td>',
             '  <td><div class="table-cell-main"><strong>' + escapeHtml(item.depart) + '</strong><span>回团 ' + escapeHtml(item.back) + '</span></div></td>',
-            '  <td><div class="table-cell-main"><strong>' + escapeHtml(item.deadline) + '</strong><span>截止报名</span></div></td>',
-            '  <td><div class="table-cell-main"><strong>' + escapeHtml(String(left)) + '/' + escapeHtml(String(item.stock)) + escapeHtml(item.unit) + '</strong><span>' + (item.voyage?'已占用 ':'已售 ') + escapeHtml(String(item.sold)) + escapeHtml(item.unit) + '</span></div></td>',
+            '  <td><div class="table-cell-main"><strong>' + escapeHtml(item.deadline) + '</strong><span>' + (item.salesSchedule?'收客截止 · 资料截止 '+escapeHtml(item.documentsDeadline):'截止报名') + '</span></div></td>',
+            '  <td><div class="table-cell-main"><strong>' + escapeHtml(String(left)) + '/' + escapeHtml(String(item.stock)) + escapeHtml(item.unit) + '</strong><span>' + (item.voyage?escapeHtml(cruisePassengerText(item)):'已售 '+escapeHtml(String(item.sold))+escapeHtml(item.unit)) + '</span></div></td>',
             '  <td><strong>' + escapeHtml(item.price) + '</strong></td>',
             '  <td><div class="tag-row"><span class="' + statusClass(item.status) + '">' + escapeHtml(item.status) + '</span><span class="tag tag-gray">' + escapeHtml(item.execution) + '</span></div></td>',
-            '  <td><div class="table-action"><a class="table-action-primary" href="' + escapeHtml(detailHref(item)) + '">详情</a><button type="button" data-adjust-schedule>调价名额</button><button type="button" data-toggle-schedule>' + stopText + '</button></div></td>',
+            '  <td><div class="table-action"><a class="table-action-primary" href="' + escapeHtml(detailHref(item)) + '">详情</a><button type="button" data-adjust-schedule>' + (item.voyage?'调整人数':'调价名额') + '</button>'+'<button type="button" data-toggle-schedule>' + stopText + '</button>'+'</div></td>',
             '</tr>'
           ].join("");
         }).join("");
@@ -356,6 +408,7 @@
         var productName = (targetRoute && targetRoute.product) || profile.product || productNameParam || "";
         query.set("open", "batch");
         query.set("source", "productSchedule");
+        if(cruiseProductParam)query.set("cruiseProduct", cruiseProductParam);
         if (productName) {
           query.set("product", productName);
           query.set("productName", productName);
@@ -473,13 +526,46 @@
         renderRows();
       });
 
+      function cruisePassengerText(item) {
+        const values = cruiseSales.passengerLimits(cruiseSales.context({voyage:item.voyage, product:item.cruiseProduct}));
+        const labels = ['已报名 ' + values.registered + ' 人'];
+        if(values.registration != null)labels.push('报名上限 ' + values.registration + ' 人');
+        if(values.flights != null)labels.push('机票上限 ' + values.flights + ' 人');
+        return labels.join(' · ');
+      }
+      const passengerDialog = document.getElementById("cruisePassengerLimit");
+      let passengerItem = null;
+      function openPassengerLimits(item) {
+        passengerItem = item;
+        const context = cruiseSales.context({voyage:item.voyage, product:item.cruiseProduct});
+        const limits = cruiseSales.passengerLimits(context);
+        setText("cruisePassengerLimitContext", context.p.name + " · " + context.v.date);
+        document.getElementById("cruiseRegistrationLimit").value = limits.registration ?? "";
+        document.getElementById("cruiseFlightLimit").value = limits.flights ?? "";
+        passengerDialog.showModal();
+      }
+      passengerDialog.querySelector("form").addEventListener("submit", function (event) {
+        if (event.submitter.value !== "save" || !passengerItem) return;
+        event.preventDefault();
+        try {
+          cruiseSales.savePassengerLimits(passengerItem.voyage, passengerItem.cruiseProduct, {
+            registration:document.getElementById("cruiseRegistrationLimit").value,
+            flights:document.getElementById("cruiseFlightLimit").value
+          });
+          passengerDialog.close();
+          renderRows();
+        } catch (error) {
+          window.caesarUI.toast(error.message);
+        }
+      });
+
       document.getElementById("productScheduleRows").addEventListener("click", function (event) {
         var row = event.target.closest("tr[data-schedule-code]");
         if (!row) return;
         var item = schedules.find(function (schedule) { return schedule.code === row.dataset.scheduleCode; });
         if (!item) return;
         if (event.target.closest("[data-adjust-schedule]")) {
-          if(item.voyage){location.href="../cruise/inventory.html?id="+encodeURIComponent(item.voyage);return;}
+          if(item.voyage){openPassengerLimits(item);return;}
           if (window.caesarUI && window.caesarUI.toast) window.caesarUI.toast("已打开调价名额处理入口");
           return;
         }

@@ -1260,7 +1260,7 @@
         });
       }
       function addCancelTierRow(trigger) {
-        var scope = trigger ? (trigger.closest('[data-line-form-panel]') || document) : document;
+        var scope = trigger ? (trigger.closest('[data-line-form-panel], [data-cruise-customer-policy]') || document) : document;
         var body = scope.querySelector('[data-cancel-tier-table] tbody');
         if (!body) return;
         recalcCancelTierStarts(scope);
@@ -1416,7 +1416,8 @@
         var activeName = active ? (active.querySelector('strong') || active).textContent.trim() : '线路';
         var activeMeta = active ? ((active.querySelector('span') || {}).textContent || '') : '';
         var nextIndex = list.querySelectorAll('[data-plan-switch]').length + 1;
-        var newName = uniqueLineName(copyCurrent ? activeName + '-' + (departureCity || '新出发地') + '出发' : '新线路' + nextIndex);
+        var cruise = document.querySelector('[data-route-edit-page][data-route-kind="cruise"]');
+        var newName = uniqueLineName(copyCurrent ? (cruise ? activeName + '（复制）' : activeName + '-' + (departureCity || '新出发地') + '出发') : '新线路' + nextIndex);
         var cleanMeta = activeMeta.replace(/^[^·]+出发\s*·\s*/, '');
         var newMeta = copyCurrent ? (departureCity ? departureCity + '出发 · ' : '') + cleanMeta : '待完善线路基础 · 待配置费用签证';
         var html = [
@@ -1429,10 +1430,14 @@
         else list.insertAdjacentHTML('beforeend', html);
         var newButton = active ? active.nextElementSibling : list.lastElementChild;
         createLineFormPanel(newName, copyCurrent);
+        if (cruise) {
+          cruise.cruiseReferenceCreateLine?.(active?.dataset.planName, newName, copyCurrent);
+          window.ProductVisaConfig?.addCruiseLine?.(newName, active?.dataset.planName, copyCurrent);
+        }
         if (newButton) activateProductLine(newButton);
         if (copyCurrent && departureCity) setLineDeparture(departureCity);
         updateProductLineCount();
-        showLineToast(copyCurrent ? '已复制线路，出发地已改为' + (departureCity || '新出发地') : '已新增线路，请补充线路配置');
+        showLineToast(copyCurrent ? (cruise ? '已复制航线' : '已复制线路，出发地已改为' + (departureCity || '新出发地')) : '已新增线路，请补充线路配置');
       }
 
       document.addEventListener('click', function (event) {
@@ -1521,6 +1526,10 @@
         }
         var copyLine = event.target.closest('[data-copy-product-line]');
         if (copyLine) {
+          if (document.querySelector('[data-route-edit-page][data-route-kind="cruise"]')) {
+            addProductLine(true);
+            return;
+          }
           var currentDeparture = (document.getElementById('lineDepartCity') || document.getElementById('departCity') || {}).value || '';
           var departure = window.prompt('请输入复制后的线路出发地', defaultCopyDeparture(currentDeparture));
           if (departure) addProductLine(true, departure.trim());
@@ -1556,8 +1565,9 @@
           var row = remove.closest('tr');
           var body = row && row.parentNode;
           if (body && body.children.length > 1 && !row.dataset.tierOpen) {
+            var scope = remove.closest('[data-line-form-panel], [data-cruise-customer-policy]') || document;
             row.remove();
-            recalcCancelTierStarts(remove.closest('[data-line-form-panel]') || document);
+            recalcCancelTierStarts(scope);
           }
           return;
         }
@@ -1574,7 +1584,7 @@
         }
       });
       document.addEventListener('input', function (event) {
-        if (event.target.matches('[data-tier-end]')) recalcCancelTierStarts(event.target.closest('[data-line-form-panel]') || document);
+        if (event.target.matches('[data-tier-end]')) recalcCancelTierStarts(event.target.closest('[data-line-form-panel], [data-cruise-customer-policy]') || document);
       });
       window.addEventListener('scroll', syncLineModuleAnchorByScroll, { passive: true });
       document.addEventListener('change', function (event) {
@@ -1591,6 +1601,11 @@
     })();
   </script>
   <script src="../../shared/cruise-resource-catalog.js"></script>
+  <script src="../../shared/cruise-purchase-model.js"></script>
+  <script src="../../shared/cruise-inventory-model.js"></script>
+  <script src="../../shared/cruise-product-media.js"></script>
+  <script src="../../shared/cruise-product-source.js"></script>
+  <script src="../../shared/cruise-itinerary-import.js"></script>
   <script src="../../shared/cruise-product-reference.js"></script>
   <script src="../../shared/route-edit-page.js"></script>
   <script src="../../shared/product-visa-config.js"></script>

@@ -7,6 +7,18 @@
   const q = id => document.getElementById(id);
   let schedules;
   const share = s => s?.cruiseLinked ? s.cruiseShare : s?.cruiseShared ? procurement.shares.find(x => x.id === s.id) : null;
+  function orderReceivables(schedule){
+    const orderModel=root.CruiseOrderMainflow;
+    if(!orderModel||schedule.type!=='邮轮团期')return [];
+    const confirmed=['已确认','待出团','出团中','已出团','已完成'];
+    return Object.values(orderModel.read().orders||{}).filter(order=>order.cruiseBookingDetails?.supply?.voyage&&
+      order.sourceNo===schedule.id&&confirmed.includes(order.orderStatus)).map(order=>{
+      const financial=orderModel.financial(order);
+      return {no:order.orderNo,customer:order.customer||'—',people:order.salesSnapshot?.peopleCount||'—',
+        currency:order.receivableCurrency||'CNY',receivable:financial.amount,received:financial.received,
+        discount:orderModel.num(order.discountCarry),status:order.orderStatus};
+    });
+  }
   function mountLinked(list){
     const C=root.CruiseCloseout;if(!C)return;const groups=new Map();
     C.all().filter(c=>!c.legacy).forEach(c=>{const record=C.get(c.key);record.shares.filter(a=>a.voyage).forEach(a=>{
@@ -19,7 +31,7 @@
       const amount=C.round(sources.reduce((n,x)=>n+Number(x.a.amount),0));
       const rate=currency==='CNY'?1:Number(saved?.rate)||0,confirmed=compatible&&!!saved?.costConfirmed;
       const items=sources.map(x=>{const original=+x.a.amount,local=C.round(original*rate),evidence=saved?.reference||x.record.reference,row=['船方费用（本团承担）',x.c.supplier,'1项',local,local,confirmed?'已确认':'待确认',evidence];Object.assign(row,{originalAmount:original,currency,rate,attachment:evidence,cruiseSource:x.c.key,purchaseCompany:a.company});return row;});
-      list.push({id,type:'邮轮团期',typeClass:'tag tag-purple',route:a.route,plan:a.label,date:c.date+' / '+c.back,people:a.people+'人',status:confirmed?'已确认':'待确认',statusClass:'tag tag-blue',estimated:saved?.estimate||0,actual:C.round(amount*rate),income:0,owner:'计调',providingCompany:a.company,cruiseLinked:true,cruiseCurrency:currency,cruiseRate:rate,
+      list.push({id,type:'邮轮团期',typeClass:'tag tag-purple',route:a.route,plan:a.label,date:(a.date||c.date)+' / '+(a.back||c.back),people:a.people+'人',status:confirmed?'已确认':'待确认',statusClass:'tag tag-blue',estimated:saved?.estimate||0,actual:C.round(amount*rate),income:0,owner:'计调',providingCompany:a.company,cruiseLinked:true,cruiseCurrency:currency,cruiseRate:rate,
         cruiseShare:{amount,currency,estimate:saved?.estimate||0,reason:saved?.reason||'按已关联采购的本团承担核对',evidence:saved?.reference||sources.map(x=>x.record.reference).join('；'),locked:['审批中','已结算','审批通过'].includes(saved?.settlement),compatible},
         settlement:{status:saved?.settlement||'成本复核中',returnStatus:'待核对',basisStatus:'待补齐',confirmedPeople:a.people+'人',receivedNet:0,orders:(a.orders||[]).length+'单',postSettlementItems:[]},items});
     });
@@ -86,5 +98,5 @@
     const prepayPanel = q('settlementPrepayRows');
     prepayPanel.innerHTML = '<tr><td>' + E(procurement.supplier) + '</td><td>包舱预付</td><td>用途分摊另核</td><td>未核对本团抵清</td><td>待财务核对</td><td>PP-CRU-20260701005</td><td>PAY-CRU-20260701005</td><td><a class="link-primary" href="../finance/finance-prepayment-offset.html?prepayNo=PP-CRU-20260701005">查看预付</a></td></tr>';
   }
-  root.CruiseCostSettlement = { seed, share, editor, save, detail, procurement, getSchedules: () => schedules };
+  root.CruiseCostSettlement = { seed, share, editor, save, detail, procurement, orderReceivables, getSchedules: () => schedules };
 })(window);

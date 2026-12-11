@@ -365,8 +365,12 @@
   <script src="../../shared/supplier-finance-ui.js"></script>
   <script src="../../shared/payment-return-workbench-model.js"></script>
   <script src="../../shared/payment-return-workbench.js"></script>
+  <script src="../../shared/cruise-purchase-model.js"></script>
+  <script src="../../shared/cruise-contract-payments.js"></script>
+  <script src="../../shared/cruise-contract-payment-ui.js"></script>
   <script>
     (function () {
+      CruiseContractPaymentUI.mount('execute');
       var rows = Array.from(document.querySelectorAll('#paymentRows tr'));
       var detailTabs = Array.from(document.querySelectorAll('[data-detail-tab]'));
       var detailPanels = Array.from(document.querySelectorAll('[data-detail-panel]'));
@@ -496,6 +500,9 @@
       }
 
       function confirmButtonTextByResult(result) {
+        if (result === '登记演示实付') return '登记实付';
+        if (result === '登记回单') return '登记回单';
+        if (result === '重办原付款') return '转待付款';
         if (/提交银行/.test(result)) return '提交银行';
         if (/登记已付款/.test(result)) return '登记付款';
         if (/上传回单/.test(result)) return '上传回单';
@@ -585,6 +592,10 @@
       }
 
       function renderAccount(row) {
+        if(CruiseContractPaymentUI.manages(row)){
+          document.getElementById('accountRows').innerHTML='<tr><td>付款账户</td><td>'+escapeHtml(row.dataset.payAccount)+'</td><td>以原型登记资料为准</td></tr>';
+          return;
+        }
         var items = [
           ['付款账户余额', row.dataset.payBalance, row.dataset.check === '余额不足' ? '余额不足' : '余额充足'],
           ['收款账户白名单', row.dataset.accountStatus, row.dataset.status === '校验异常' ? '待确认' : (row.dataset.check === '账户异常' ? '账户异常' : '已校验')],
@@ -620,6 +631,10 @@
       }
 
       function renderRemittance(row) {
+        if(CruiseContractPaymentUI.manages(row)){
+          document.getElementById('remittanceRows').innerHTML='<tr><td>'+escapeHtml(row.dataset.bankFlow)+'</td><td>'+escapeHtml(row.dataset.paymentNo)+'</td><td>'+tagHtml(row.dataset.remittance)+'</td><td>原型登记</td></tr>';
+          return;
+        }
         var flow = row.dataset.bankFlow === '-' ? '-' : row.dataset.bankFlow;
         var remittanceAction = row.dataset.status === '付款中' ? '等待银行' : linkHtml('finance-remittance.html?paymentNo=' + encodeURIComponent(row.dataset.paymentNo), row.dataset.remittance === '已核销' ? '查看回单' : '上传回单');
         document.getElementById('remittanceRows').innerHTML = '<tr><td>' + escapeHtml(flow) + '</td><td>' + escapeHtml(row.dataset.paymentNo) + '</td><td>' + tagHtml(row.dataset.remittance) + '</td><td>' + remittanceAction + '</td></tr>';
@@ -641,6 +656,10 @@
       }
 
       function renderNc(row) {
+        if(CruiseContractPaymentUI.manages(row)){
+          document.getElementById('ncRows').innerHTML='<tr><td>—</td><td>—</td><td>未生成</td><td>原型付款登记</td></tr>';
+          return;
+        }
         var voucher = linkHtml('finance-nc.html?businessNo=' + encodeURIComponent(row.dataset.paymentNo), row.dataset.voucher);
         document.getElementById('ncRows').innerHTML = '<tr><td>' + voucher + '</td><td>' + escapeHtml('NC-PAY-' + row.dataset.paymentNo.replace(/[^\d]/g, '')) + '</td><td>' + tagHtml(row.dataset.nc) + '</td><td>' + escapeHtml(row.dataset.nc === '推送失败' ? '辅助核算缺失' : '-') + '</td></tr>';
       }
@@ -690,9 +709,15 @@
         document.getElementById('workBankFlowLabel').textContent = action === 'account' ? '账户证明/白名单编号' : (action === 'remittance' ? '银行流水/回单号' : '银行指令号/流水号');
         document.getElementById('workPayAccount').value = action === 'account' ? row.dataset.receiveAccount : row.dataset.payAccount;
         document.getElementById('workBankFlow').value = row.dataset.bankFlow === '-' || row.dataset.bankFlow === '待银行回单' ? '' : row.dataset.bankFlow;
-        setSelectOptions(document.getElementById('workResult'), resultOptionsByAction(action));
+        var contractPayment=CruiseContractPaymentUI.manages(row);
+        setSelectOptions(document.getElementById('workResult'), contractPayment?CruiseContractPaymentUI.executionOptions(action):resultOptionsByAction(action));
         updateWorkConfirmButton();
         document.getElementById('workRemark').value = row.dataset.status === '校验异常' ? '确认收款账户、Swift和收款银行地址后重新校验。' : (row.dataset.status === '付款失败' ? '处理银行拒付原因后重新付款。' : '付款后进入回单上传。');
+        if(contractPayment){
+          document.getElementById('workPayAccount').readOnly=action==='remittance';
+          if(!row.dataset.executeDate&&action!=='failed')document.getElementById('workPayAccount').value='';
+          document.getElementById('workRemark').value='';
+        } else document.getElementById('workPayAccount').readOnly=action!=='account';
         openLayer(workDrawer);
       }
 
@@ -722,6 +747,14 @@
       function confirmWork() {
         if (!activeRow) return;
         var result = document.getElementById('workResult').value;
+        if (CruiseContractPaymentUI.manages(activeRow)) {
+          try {
+            var outcome=CruiseContractPaymentUI.execute(activeRow,result);
+            notify(outcome==='登记实付'?(activeRow.dataset.cruiseOrdinary?'已登记演示实付':'已登记演示实付并生成合同预付'):'原付款单已更新');
+            updateRowVisual(activeRow);updateCounts();applyFilters();closeLayer(workDrawer);
+          } catch(error) {notify(error.message,'error');}
+          return;
+        }
         var bankFlow = document.getElementById('workBankFlow').value.trim();
         if (/登记已付款/.test(result) && (!bankFlow || /待|未知/.test(bankFlow))) { notify('请填写成功付款的银行交易号'); return; }
         if (activeAction === 'account') {
@@ -888,7 +921,8 @@
         document.getElementById('paymentKeyword').value = keyword;
         applyFilters();
         var target = rows.find(function (row) { return rowText(row).indexOf(keyword) >= 0; });
-        if (target) openDetail(target);
+        if (target && CruiseContractPaymentUI.manages(target) && !window.caesarUI) window.addEventListener('load',function(){openDetail(target);},{once:true});
+        else if (target) openDetail(target);
       }
 
       rows.forEach(updateRowVisual);
@@ -903,5 +937,7 @@
 <script src="../../shared/mice-prototype-ui.js?v=detail-unification-20261024"></script>
 <script src="../../shared/mice-files.js"></script>
 <script src="../../shared/mice-finance.js?v=application-scope-20261024"></script>
+<script src="../../shared/cruise-internal-settlement.js"></script>
+<script src="../../shared/cruise-internal-settlement-ui.js"></script>
 </body>
 </html>

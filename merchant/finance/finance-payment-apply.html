@@ -382,6 +382,9 @@
   <script src="../../shared/supplier-company-agreements.js"></script>
   <script src="../../shared/supplier-finance-model.js"></script>
   <script src="../../shared/supplier-finance-ui.js"></script>
+  <script src="../../shared/cruise-purchase-model.js"></script>
+  <script src="../../shared/cruise-contract-payments.js"></script>
+  <script src="../../shared/cruise-contract-payment-ui.js"></script>
   <script>
     (function () {
       // 独立付款样例：沿用申请单字段及原复核流程，不生成真实应付或付款。
@@ -408,6 +411,7 @@
         cells.forEach(function(values,index) { row.children[index].innerHTML = '<div class="table-cell-main"><strong>'+escapeHtml(values[0])+'</strong><span>'+escapeHtml(values[1])+'</span></div>'; });
         document.getElementById('applyRows').appendChild(row);
       });
+      CruiseContractPaymentUI.mount('review');
       var rows = Array.from(document.querySelectorAll('#applyRows tr'));
       var detailTabs = Array.from(document.querySelectorAll('[data-detail-tab]'));
       var detailPanels = Array.from(document.querySelectorAll('[data-detail-panel]'));
@@ -501,6 +505,9 @@
       }
 
       function basisLink(row) {
+        if (CruiseContractPaymentUI.manages(row)) return row.dataset.cruiseOrdinary
+          ?linkHtml('../tour/fulfillment-cost.html?scheduleNo='+encodeURIComponent(row.dataset.businessNo),row.dataset.basisNo)
+          :linkHtml('../cruise/procurement-contracts.html?id='+encodeURIComponent(row.dataset.basisNo),row.dataset.basisNo);
         if (row.dataset.basisType === '应付单') return linkHtml('finance-payable.html?payableNo=' + encodeURIComponent(row.dataset.basisNo), row.dataset.basisNo);
         if (row.dataset.basisType === '供应商账单') return linkHtml('finance-supplier-bills.html?billNo=' + encodeURIComponent(row.dataset.basisNo), row.dataset.basisNo);
         if (row.dataset.basisType === '渠道结算') return linkHtml('finance-channel-settlement.html?settlementNo=' + encodeURIComponent(row.dataset.basisNo), row.dataset.basisNo);
@@ -664,6 +671,10 @@
       }
 
       function renderFiles(row) {
+        if (CruiseContractPaymentUI.manages(row)) {
+          document.getElementById('fileRows').innerHTML='<tr><td>付款依据</td><td>'+basisLink(row)+'</td><td>'+escapeHtml(row.dataset.applyNo)+'</td><td>'+escapeHtml(row.dataset.costSource)+'</td></tr>';
+          return;
+        }
         var files = row.dataset.attachment.split('、');
         document.getElementById('fileRows').innerHTML = files.map(function (name, index) {
           var type = index === 0 ? '付款依据' : (index === 1 ? '合同材料' : '业务材料');
@@ -746,6 +757,14 @@
       function confirmWork() {
         if (!activeRow) return;
         var result = document.getElementById('workResult').value;
+        if (CruiseContractPaymentUI.manages(activeRow)) {
+          try {
+            CruiseContractPaymentUI.review(activeRow,result);
+            notify(activeRow.dataset.status==='审批中'?'合同付款已提交审批':'合同付款复核结果已记录');
+            updateRowVisual(activeRow);updateCounts();applyFilters();closeLayer(workDrawer);
+          } catch (error) {notify(error.message,'error');}
+          return;
+        }
         if (/提交审批/.test(result)) {
           activeRow.dataset.status = '审批中';
           activeRow.dataset.approvalStatus = '审批中';
@@ -861,7 +880,8 @@
         document.getElementById('applyKeyword').value = keyword;
         applyFilters();
         var target = rows.find(function (row) { return rowText(row).indexOf(keyword) >= 0; });
-        if (target) openDetail(target);
+        if (target && CruiseContractPaymentUI.manages(target) && !window.caesarUI) window.addEventListener('load',function(){openDetail(target);},{once:true});
+        else if (target) openDetail(target);
       }
 
       rows.forEach(function(row) {
@@ -880,5 +900,7 @@
 <script src="../../shared/mice-files.js"></script>
 <script src="../../shared/mice-finance.js?v=application-scope-20261024"></script>
 <script src="../../shared/mice-access.js?v=business-summary-20261024"></script>
+<script src="../../shared/cruise-internal-settlement.js"></script>
+<script src="../../shared/cruise-internal-settlement-ui.js"></script>
 </body>
 </html>

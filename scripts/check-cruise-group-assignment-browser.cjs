@@ -1,17 +1,184 @@
-const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const base=process.env.CRUISE_TEST_BASE||'http://127.0.0.1:52731/',out=path.resolve(process.env.CAISSA_EVIDENCE_DIR||'docs/evidence/cruise-group-assignment-20261024');fs.mkdirSync(out,{recursive:true});
-(async()=>{const browser=await chromium.launch({channel:'chrome',headless:true}),page=await browser.newPage({viewport:{width:1440,height:1000}}),checks=[],errors=[],dialogs=[];let accept=true;page.on('pageerror',e=>errors.push(e.message));page.on('dialog',async d=>{dialogs.push(d.message());await(accept?d.accept():d.dismiss());});page.setDefaultTimeout(7000);
-const ok=(name,value=true)=>{assert(value,name);checks.push(name);console.log('PASS',name);},act=(a,id)=>page.locator(`[data-rm="${a}"]${id!=null?`[data-id="${id}"]`:''}`).last().click(),field=k=>page.locator(`[data-field="${k}"]`),state=()=>page.evaluate(()=>CaesarCruiseRooms.read()),go=async(file,reset=true)=>{await page.goto(base+'merchant/cruise/'+file+'.html');await page.locator('#crmVoyage').waitFor();if(reset){await page.evaluate(()=>CaesarCruiseRooms.write(CaesarCruiseRooms.seed()));await page.reload();}},pending=async()=>{const el=page.locator('[data-group-view=pending]');await(el.count().then(n=>n?el:page.locator('[data-tab=pending]'))).then(x=>x.click());},shot=async name=>{await page.locator('.crp-drawer').evaluateAll(async es=>{for(const e of es)await Promise.all(e.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});await page.screenshot({path:path.join(out,name+'.png'),fullPage:true});};
-try{
-await go('lifeboat-groups');await act('new-team');ok('新增默认仅显示5位待分组客人',await page.locator('[data-member]').count()===5&&await page.locator('[data-member="CRP-01"]').count()===0);await field('name').fill('9号救生艇');await page.locator('[data-family="G-SH-01"]').check();ok('同舱批选2人，安排字段不丢失',await page.locator('.crm-picked-row').count()===2&&await field('name').inputValue()==='9号救生艇');ok('勾选后键盘焦点保留',await page.locator('[data-family="G-SH-01"]').evaluate(el=>el===document.activeElement));await act('remove-member','CRP-05');ok('单人移除后同舱勾选显示部分选中',await page.locator('[data-family="G-SH-01"]').evaluate(el=>el.indeterminate));await page.locator('[data-member="CRP-05"]').check();await page.locator('#crmMemberQuery').fill('王强');await page.locator('#crmMemberQuery').press('Enter');ok('按姓名检索，已选名单仍保留',await page.locator('[data-member]').count()===1&&await page.locator('.crm-picked-row').count()===2);await act('member-reset');await field('capacity').fill('1');await field('capacity').blur();ok('容量超出即时提示',await page.locator('.crm-over-capacity').innerText().then(t=>t.includes('超出 1 人')));await act('save-team');ok('超容量不保存安排',await page.locator('.crp-error').count()===1&&(await state()).teams.filter(t=>t.kind==='boat').length===2);await field('capacity').fill('150');await act('save-team');let created=(await state()).teams.find(t=>t.name==='9号救生艇');ok('新增并分配只保存选中客人',created.members.join(',')==='CRP-04,CRP-05');await pending();ok('保存后待分组数量更新为3',await page.locator('[data-pending]').count()===3);
-await go('lifeboat-groups');await page.evaluate(()=>{const s=CaesarCruiseRooms.read();s.teams[0].members=['CRP-01'];CaesarCruiseRooms.write(s)});await page.reload();await act('new-team');await page.locator('[data-family="G-BJ-01"]').check();ok('部分同舱已分组时批选只选待分组成员',await page.locator('.crm-picked-row').count()===1&&await page.locator('.crm-picked').innerText().then(t=>t.includes('李梅')&&!t.includes('张建国')));await page.locator('[data-member-view=transfer]').click();await page.locator('[data-member="CRP-01"]').check();ok('调组明确显示原组',await page.locator('.crm-transfer').innerText().then(t=>t.includes('3号救生艇')));accept=false;await act('save-team');ok('取消调组确认保留原成员',dialogs.at(-1).includes('张建国')&&(await state()).teams[0].members.join(',')==='CRP-01'&&await page.locator('.crp-layer').count()===1);accept=true;await act('save-team');ok('确认后转入且原组移除，其他分组不变',(await state()).teams[0].members.length===0&&(await state()).teams.find(t=>t.id==='D1').members.length===2);await act('team',(await state()).teams.find(t=>t.name==='7号救生艇').id);await act('remove-member','CRP-01');ok('移除原成员显示待分组去向及撤销入口',await page.locator('.crm-removed').innerText().then(t=>t.includes('张建国'))&&await page.locator('[data-rm=restore-member]').count()===1);await act('restore-member','CRP-01');ok('可撤销移除',await page.locator('.crm-picked-row').count()===2);await act('remove-member','CRP-01');await act('save-team');ok('移回待分组保留变更记录',(await state()).history.some(h=>h.text.includes('移回待分组：张建国')));
-await go('lifeboat-groups');await pending();await page.locator('[data-pending="CRP-03"]').check();await page.locator('[data-pending="CRP-04"]').check();await act('assign-pending','');ok('批量分配带入已选及目标原成员',await page.locator('.crm-picked-row').count()===4);ok('加入已有组默认收起安排编辑，优先选人',await field('name').count()===0);await act('expand-team-info');ok('可在原抽屉展开调整安排',await field('name').inputValue()==='3号救生艇'&&await page.locator('.crm-picked-row').count()===4);await field('teamTarget').selectOption('B2');ok('切换目标不携带前一组原成员',await page.locator('.crm-picked-row').count()===2);await field('teamTarget').selectOption('B1');ok('切回目标完整保留其原成员',await page.locator('.crm-picked-row').count()===4);await field('teamTarget').selectOption('B2');await act('save-team');ok('批量加入已有组不覆盖原组',(await state()).teams.find(t=>t.id==='B2').members.join(',')==='CRP-03,CRP-04'&&(await state()).teams[0].members.length===2);ok('保存返回待分组视图',await page.locator('[data-tab=pending]').getAttribute('aria-selected')==='true');await act('assign-pending','CRP-05');await field('teamTarget').selectOption('');ok('待分组可在同一抽屉转为新增',await field('name').inputValue()==='7号救生艇'&&await page.locator('.crm-picked-row').count()===1);await act('save-team');ok('待分组直接新增完成',!!(await state()).teams.find(t=>t.name==='7号救生艇'&&t.members.includes('CRP-05')));
-await go('lifeboat-groups');await page.evaluate(()=>{const s=CaesarCruiseRooms.read();s.teams[0].members.push('CRP-04');CaesarCruiseRooms.write(s)});await page.reload();await page.locator('#crmSchedule').selectOption('CZ20261112001');await act('team','B1');ok('团期筛选仅限制候选，本组跨团期成员完整展示',await page.locator('[data-member]').count()===1&&await page.locator('.crm-picked-row').count()===3&&await page.locator('.crm-picked').innerText().then(t=>t.includes('刘洋')));await page.locator('[data-member="CRP-03"]').check();await act('save-team');ok('范围筛选保存不丢失其他团期成员',(await state()).teams[0].members.includes('CRP-04'));await page.locator('#crmQuery').fill('王强');await act('search');await act('team','B1');await field('name').fill('未保存修改');await act('close');ok('取消修改保留分组和列表搜索',(await state()).teams[0].name==='3号救生艇'&&await page.locator('#crmQuery').inputValue()==='王强');
-await go('dining-assignments');await act('team','D2');ok('用餐保留餐厅轮次桌号',await field('round').inputValue()==='第二轮'&&await field('place').inputValue()==='A12');ok('用餐待选客人展示过敏资料',await page.locator('.crm-candidate-list').innerText().then(t=>t.includes('过敏 / 花生')));await page.locator('[data-member-view=transfer]').click();await page.locator('[data-family="G-BJ-01"]').check();await act('save-team');ok('跨用餐轮次调整仍为一客一桌',(await state()).teams.find(t=>t.id==='D1').members.length===0&&(await state()).teams.find(t=>t.id==='D2').members.length===2);ok('用餐调组确认含轮次和桌号',dialogs.at(-1).includes('第一轮 / A12')&&dialogs.at(-1).includes('第二轮 / A12'));await pending();await act('assign-pending','CRP-04');ok('用餐待分组直接分配支持目标桌位',await field('teamTarget').count()===1);await act('save-team');ok('饮食客人可加入已有桌位',(await state()).teams.some(t=>t.kind==='dining'&&t.members.includes('CRP-04')));
-await go('service-groups');await pending();ok('分车同样提供待分组列表',await page.locator('[data-pending]').count()===4);await act('assign-pending','CRP-04');await act('save-team');ok('待分组直接加入接船车',(await state()).teams.find(t=>t.id==='C1').members.includes('CRP-04'));await page.locator('#crmFilter').selectOption('送机');await act('search');ok('送机待分组不被接船安排占用',await page.locator('[data-pending]').count()===7);await act('assign-pending','CRP-01');ok('送机无已有车时直接新增送机车',await field('segment').inputValue()==='送机'&&await field('teamTarget').inputValue()==='');await act('save-team');ok('送机分配不移走接船客人',(await state()).teams.find(t=>t.id==='C1').members.includes('CRP-01')&&(await state()).teams.some(t=>t.kind==='bus'&&t.segment==='送机'&&t.members.includes('CRP-01')));await page.locator('[data-group-view=""]').click();await act('team',(await state()).teams.find(t=>t.segment==='送机').id);ok('已建车辆的接送路段固定',await field('segment').isDisabled());await act('close');
-for(const [k,id]of[['tour','T1'],['leader','L1']]){await page.locator(`[data-tab="${k}"]`).click();if(k==='tour'){await pending();ok('全部已分团时待分组为空',await page.locator('[data-pending]').count()===0);await page.locator('[data-group-view=""]').click();await act('team','T2');await act('remove-member','CRP-06');await act('save-team');}await pending();await page.locator('[data-pending="CRP-06"]').check();await act('assign-pending','');await field('teamTarget').selectOption(id);await act('save-team');ok(k+'使用统一待分组批量流程',(await state()).teams.find(t=>t.id===id).members.includes('CRP-06'));}ok('分车分团分领队独立，各自保留安排',(await state()).teams.find(t=>t.id==='C1').members.includes('CRP-04')&&(await state()).teams.filter(t=>['T1','L1'].includes(t.id)).every(t=>t.members.includes('CRP-06')));
-await go('lifeboat-groups');await page.locator('#crmVoyage').selectOption('HC-GLORY-20261119');await act('new-team');ok('切换航次仅选择本航次两位游客',await page.locator('[data-member]').count()===2&&await page.locator('[data-member="CRP-01"]').count()===0);await act('close');
-for(const width of[1440,1024]){await page.setViewportSize({width,height:1000});for(const file of['lifeboat-groups','dining-assignments','service-groups']){await go(file);await pending();await page.locator('[data-pending-all]').check();await shot(file+'-pending-'+width);ok(file+' '+width+'列表内部滚动',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await act('assign-pending','');await shot(file+'-assignment-'+width);ok(file+' '+width+'同舱组使用紧凑表格',await page.locator('.crm-member-table tbody tr').evaluateAll(es=>es.length>0&&es.every(el=>el.getBoundingClientRect().height<=72)));ok(file+' '+width+'抽屉无横溢出',await page.locator('.crp-body').evaluate(el=>el.scrollWidth<=el.clientWidth));ok(file+' '+width+'选人区并排且不重叠',await page.locator('.crm-member-workspace').evaluate(el=>{const [a,b]=[...el.children].map(e=>e.getBoundingClientRect());return a.right<=b.left&&b.right<=el.getBoundingClientRect().right+1;}));await act('close');}}
-await page.evaluate(()=>{const i=CaesarCruiseInventory.read();i.voyages.find(v=>v.id==='HC-IDEAL-20261112').status='完成';CaesarCruiseInventory.write(i)});for(const file of['lifeboat-groups','dining-assignments','service-groups']){await go(file,false);ok(file+'完成航次无新增和待分组分配动作',await page.locator('[data-rm=new-team]').count()===0);await page.locator('[data-rm=team]').first().click();ok(file+'完成航次只读',await page.locator('[data-rm=save-team],[data-rm=remove-member]').count()===0&&await field('name').isDisabled());await act('close');}
-ok('所有页面脚本错误为零',errors.length===0);fs.writeFileSync(path.join(out,'browser.json'),JSON.stringify({passed:checks.length,checks,errors},null,2));console.log('PASSED',checks.length);
-}catch(e){fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({checks,errors,error:e.stack},null,2));await page.screenshot({path:path.join(out,'failure.png'),fullPage:true});console.error(e);process.exitCode=1;}finally{await browser.close();}})();
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright');
+
+const base = process.env.CRUISE_TEST_BASE || pathToFileURL(path.resolve('.') + '/').href;
+const output = process.env.CAISSA_EVIDENCE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'caissa-cruise-groups-'));
+fs.mkdirSync(output, { recursive: true });
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const checks = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  const go = (file = 'service-groups', query = '') => page.goto(base + 'merchant/cruise/' + file + '.html' + query);
+  const action = (name, id) => page.locator('[data-rm="' + name + '"]' + (id ? '[data-id="' + id + '"]' : '')).last();
+  const check = (message, result) => {
+    assert.ok(result, message);
+    checks.push(message);
+    console.log('✓ ' + message);
+  };
+  const currentTeams = () => page.evaluate(() => CaesarCruiseRooms.read().teams);
+  const importState = file => page.locator('.crm-layer .crp-note').filter({ hasText: file }).first().waitFor();
+  const workbook = async (grid, name) => {
+    const bytes = await page.evaluate(async data => {
+      const blob = await AirOrdersExcel.workbook([], null, data);
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }, grid);
+    return { name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(bytes) };
+  };
+  const upload = async file => {
+    await page.locator('#crmTourFile').setInputFiles(file);
+    await importState(typeof file === 'string' ? path.basename(file) : file.name);
+  };
+
+  try {
+    await go();
+    check('邮轮分组只开放分团与分领队，分团以 Excel 为主入口', await page.locator('#cruiseRoomPage [data-tab]').allTextContents().then(tabs => tabs.join('/') === '分团/分领队')
+      && await page.locator('a[href*="lifeboat-groups"],a[href*="dining-assignments"]').count() === 0 && await action('new-team').count() === 0);
+
+    await page.locator('#crmSchedule').selectOption('CZ20261112001');
+    const pending = page.waitForEvent('download');
+    await action('group-export').click();
+    const filename = path.join(output, '分团模板.xlsx');
+    await (await pending).saveAs(filename);
+    await action('tour-import').click();
+    check('右侧导入抽屉带入已有名单并区分文件来源', await page.locator('.crm-layer [role=dialog]').isVisible()
+      && await action('save-tour-import').isEnabled() && (await page.locator('.crm-layer').innerText()).includes('尚未读取文件'));
+    const beforeFile = JSON.stringify(await currentTeams());
+    await action('save-tour-import').click();
+    check('未读取文件时只核对已有分团，保存来源不变', JSON.stringify(await currentTeams()) === beforeFile
+      && (await page.locator('.crm-toast').innerText()) === '当前分团已核对');
+    await action('tour-import').click();
+
+    const real = fs.readFileSync(filename);
+    const grid = await page.evaluate(async bytes => AirOrdersExcel.readGrid(new File([new Uint8Array(bytes)], '分团模板.xlsx')), [...real]);
+    check('团期筛选下仍导出该航次全量游客，XLSX 含订单、人名及所属团期', grid.length === 8
+      && new Set(grid.slice(1).map(row => row[2])).size === 2 && grid[0].join() === '订单号,客人姓名,团期编号,客人编号');
+    await upload(filename);
+    check('未在 Excel 加两列时指出缺失列', await action('save-tour-import').isDisabled()
+      && (await page.locator('.crm-layer [role=alert]').innerText()).includes('分团名称、每团最大人数'));
+
+    const complete = [
+      [...grid[0], '分团名称', '每团最大人数'],
+      ...grid.slice(1).map((row, index) => [...row, index === 0 || index === 3 ? '海陆 A 团' : '海陆 B 团', index === 0 || index === 3 ? 4 : 10])
+    ];
+    const capacityFailed = complete.map(row => [...row]);
+    capacityFailed[1][5] = 1;
+    capacityFailed[4][5] = 1;
+    const before = JSON.stringify(await currentTeams());
+    await upload(await workbook(capacityFailed, '超限分团.xlsx'));
+    check('预览明确标出超限团名、人数、上限及超出数，且原安排不变', await action('save-tour-import').isDisabled()
+      && await page.locator('.crm-layer tr').filter({ hasText: '海陆 A 团' }).filter({ hasText: '超出 1 人' }).count() === 3
+      && JSON.stringify(await currentTeams()) === before);
+
+    const mismatch = complete.map(row => [...row]);
+    mismatch[1][1] = '别的客人';
+    mismatch[2][0] = mismatch[3][0];
+    mismatch[5][5] = 5;
+    await upload(await workbook(mismatch, '匹配异常.xlsx'));
+    check('同名凭订单及客人匹配，改名或错单将拒绝，组内上限不一致另有提示', await action('save-tour-import').isDisabled()
+      && (await page.locator('.crm-layer').innerText()).includes('订单号与客人姓名未匹配')
+      && (await page.locator('.crm-layer').innerText()).includes('同一分团的每团最大人数不一致'));
+
+    const repeated = complete.slice(0, -1).concat([complete[1]]);
+    await upload(await workbook(repeated, '重复游客.xlsx'));
+    check('同一人重复或从全量名单遗漏时不可保存', await action('save-tour-import').isDisabled()
+      && (await page.locator('.crm-layer').innerText()).includes('同一客人重复')
+      && (await page.locator('.crm-layer').innerText()).includes('表格遗漏 1 位游客'));
+
+    check('同一订单两位同名游客保留编号后能分别匹配', await page.evaluate(() => {
+      const state = CaesarCruiseRooms.seed();
+      state.people.find(guest => guest.id === 'CRP-02').name = state.people.find(guest => guest.id === 'CRP-01').name;
+      const voyage = CaesarCruiseRooms.V;
+      const snapshot = CaesarCruiseGroupImport.roster(state, voyage);
+      const grid = CaesarCruiseGroupImport.currentGroups(state, voyage, snapshot.rows);
+      const withId = CaesarCruiseGroupImport.preview(snapshot, grid);
+      const withoutId = CaesarCruiseGroupImport.preview(snapshot, grid.map(row => row.filter((_, column) => column !== 3)));
+      return withId.rows.every(row => !row.issues.length) && withoutId.rows[0].issues.some(issue => issue.includes('同名客人'));
+    }));
+
+    await upload(await workbook(complete, '修正分团.xlsx'));
+    await action('save-tour-import').click();
+    await page.locator('.crm-layer').waitFor({ state: 'detached' });
+    const after = await currentTeams();
+    const a = after.find(team => team.name === '海陆 A 团');
+    const b = after.find(team => team.name === '海陆 B 团');
+    check('修正后一次确认两团，并允许同一订单的两个人分到不同团', a.members.join() === 'CRP-01,CRP-04'
+      && b.members.includes('CRP-02') && a.capacity === 4 && b.capacity === 10);
+    check('分团导入保持分领队记录', after.find(team => team.id === 'L1').members.includes('CRP-01'));
+
+    await action('tour-import').click();
+    await upload(await workbook(complete, '相同分团设置.xlsx'));
+    await action('save-tour-import').click();
+    check('相同分团重传沿用小组编号，出团通知关联可延续', (await currentTeams()).find(team => team.name === a.name).id === a.id);
+    await action('tour-members', a.id).click();
+    await action('move-tour', 'CRP-01').click();
+    await page.locator('[data-field=tourTarget]').selectOption(b.id);
+    await action('save-tour-move').click();
+    const adjusted = await currentTeams();
+    check('名单内逐人调团，原团及目标团只变更所选游客', adjusted.find(team => team.id === a.id).members.join() === 'CRP-04'
+      && adjusted.find(team => team.id === b.id).members.includes('CRP-01'));
+
+    await page.locator('[data-tab=leader]').click();
+    await page.locator('#crmSchedule').selectOption('');
+    await page.locator('[data-group-view=pending]').click();
+    await action('assign-pending', 'CRP-04').click();
+    await page.locator('[data-field=teamTarget]').selectOption('L1');
+    await action('save-team').click();
+    check('分领队保留原待分配抽屉及已分配客人', (await currentTeams()).find(team => team.id === 'L1').members.includes('CRP-04')
+      && (await currentTeams()).find(team => team.id === a.id).members.join() === 'CRP-04');
+
+    await page.evaluate(() => {
+      localStorage.setItem('caesarOrderFinanceEvents', JSON.stringify({ orders: {
+        'CS-待补名单': {
+          orderNo: 'CS-待补名单', orderStatus: '已确认', sourceNo: 'CZ20261112001',
+          cruiseBookingDetails: { supply: { voyage: 'HC-IDEAL-20261112' }, rooms: [{ spec: '阳台 BA', rooms: [{ people: [{ name: '齐名' }, { name: '' }] }] }] }
+        }
+      } }));
+    });
+    await page.locator('[data-tab=tour]').click();
+    await action('tour-import').click();
+    check('已确认订单仍有未填姓名则阻止进入文件导入', await page.locator('#crmTitle').innerText() === '航次名单待补'
+      && (await page.locator('.crm-layer').innerText()).includes('CS-待补名单 · 1 位游客缺少姓名') && await page.locator('#crmTourFile').count() === 0);
+    await action('close').click();
+
+    await page.evaluate(() => {
+      const state = CaesarCruiseRooms.read();
+      const source = CaesarCruiseFulfillment.sources(state, CaesarCruiseRooms.V).find(order => order.no === 'CS-待补名单');
+      CaesarCruiseFulfillment.accept(state, source);
+      state.people.find(guest => guest.id === 'P-CS-待补名单-0-1').name = '在名单页补齐';
+      CaesarCruiseRooms.write(state);
+    });
+    await action('tour-import').click();
+    check('在航次名单补齐姓名即解除阻止，订单草存姓名不会覆盖', await page.locator('#crmTourFile').isVisible()
+      && (await page.locator('.crm-layer').innerText()).includes('在名单页补齐'));
+    await action('close').click();
+
+    await go('dining-assignments', '?voyage=HC-GLORY-20261119');
+    await page.waitForURL('**/service-groups.html?*');
+    check('旧分组链接回到新入口并保留航次', await page.locator('#crmVoyage').inputValue() === 'HC-GLORY-20261119');
+    await action('tour-import').click();
+    check('换航次后预览不混入其他航次名单', (await page.locator('.crm-layer').innerText()).includes('周伟')
+      && !(await page.locator('.crm-layer').innerText()).includes('在名单页补齐'));
+    check('未分团客人等待业务填写分团，预览不自动编组', await action('save-tour-import').isDisabled()
+      && (await page.locator('.crm-layer').innerText()).includes('请填写分团名称'));
+    await page.setViewportSize({ width: 1024, height: 900 });
+    check('1024 宽度下预览可读，页面无横向溢出', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth
+      && document.querySelector('.crm-layer .crp-body').scrollWidth <= document.querySelector('.crm-layer .crp-body').clientWidth));
+    check('本次浏览器未发现页面异常', errors.length === 0);
+    fs.writeFileSync(path.join(output, 'browser.json'), JSON.stringify({ passed: checks.length, checks, errors }, null, 2));
+    console.log(output);
+  } catch (error) {
+    await page.screenshot({ path: path.join(output, 'failure.png'), fullPage: true });
+    console.error({ output, errors, url: page.url() });
+    throw error;
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -11,6 +11,10 @@
   <script src="../../shared/cruise-inventory-model.js"></script>
   <script src="../../shared/cruise-sales-supply.js"></script>
   <script src="../../shared/cruise-sales-rules.js"></script>
+  <script src="../../shared/cruise-schedule-addons.js"></script>
+  <script src="../../shared/cruise-product-media.js"></script>
+  <script src="../../shared/cruise-roster.js"></script>
+  <script src="../../shared/cruise-room-model.js"></script>
   <script src="../../shared/cruise-booking.js"></script>
   <script src="../../shared/schedule-route-catalog.js"></script>
   <script src="../../shared/team-booking-rules.js?v=20261024"></script>
@@ -214,6 +218,7 @@
                 <span id="inventoryHint" class="tag tag-green" hidden>可售</span>
               </div>
               <div id="coreFields" class="form-grid booking-core-grid"></div>
+              <div id="cruisePublishedMedia" hidden></div>
               <div id="countRows" class="booking-count-grid booking-compact-counts"></div>
               <div id="occupancySummary" class="booking-occupancy-summary"></div>
             </section>
@@ -221,6 +226,10 @@
             <section class="booking-section" aria-labelledby="bookingContactTitle">
               <h2 id="bookingContactTitle" class="booking-section-title">客户与来源</h2>
               <div class="form-grid">
+                <div id="cruiseLeadPassengerField" class="form-group" hidden>
+                  <label class="form-label" for="cruiseLeadPassenger">首位出行人姓名 <span class="req">*</span></label>
+                  <input id="cruiseLeadPassenger" class="form-control" type="text" value="张建国" autocomplete="off">
+                </div>
                 <div class="form-group">
                   <label class="form-label" for="contactName">联系人 <span class="req">*</span></label>
                   <input id="contactName" class="form-control" type="text" value="张建国" placeholder="联系人姓名">
@@ -1304,7 +1313,7 @@
         const mode = processingMode();
         if (mode === 'draft') return { status: '草稿', inventory: '未占位', button: '保存草稿', tag: 'tag tag-gray' };
         if (crossCompanyRelation() && mode !== 'draft') return { status: mode === 'confirm' ? '已确认' : '待确认', inventory: mode === 'confirm' ? '立即扣库存' : '未占位', button: '提交订单', tag: mode === 'confirm' ? 'tag tag-green' : 'tag tag-blue' };
-        if (mode === 'pending') return { status: '待确认', inventory: '未占位', button: '提交待确认', tag: 'tag tag-blue' };
+        if (mode === 'pending') return { status: '待确认', inventory: currentProduct.type === 'cruise' ? '占用航次舱位' : '未占位', button: '提交待确认', tag: 'tag tag-blue' };
         if (currentProduct.type === 'manual') {
           return { status: '待受理', inventory: '生成服务单', button: '生成服务订单', tag: 'tag tag-blue' };
         }
@@ -1430,14 +1439,31 @@
       const cruiseRules = window.CaesarCruiseSalesRules;
       const cruiseSupply = window.CaesarCruiseSalesSupply;
       let cruiseReservationBefore=null;
+      let cruiseBookingResult=null;
       function cruiseContext() { const stock=selectedStock();return cruiseSupply.context({voyage:pageParams.get('voyage') || (/^HC-/.test(stock[1])?stock[1]:''),date:stock[0],product:pageParams.get('cruiseProduct'),schedule:pageParams.get('scheduleNo'),channel:channelSource.value}); }
-      function cruiseRates(row) { return cruiseSupply.rates(cruiseContext(),row.spec) || {...cruiseRules.tariff(row.spec,priceRowsForSpec(row.spec)),unconfirmed:true}; }
+      function cruiseRates(row) {
+        const live=cruiseSupply.rates(cruiseContext(),row.spec);
+        const reference=live||cruiseRules.tariff(row.spec,priceRowsForSpec(row.spec));
+        const {feeMode,fuel,portTax,...rate}=reference;
+        const feesIncluded=rate.pricingVersion!==2&&feeMode==='已含';
+        const normalized=window.CaesarCruiseInventory.normalizePrice({
+          ...rate,port:feesIncluded?null:rate.port??portTax,service:feesIncluded?0:rate.service
+        });
+        return {...normalized,maximum:rate.maximum,source:rate.source,stock:rate.stock,priceChannel:rate.priceChannel,unconfirmed:!live};
+      }
       function prepareCruiseProduct() {
         if(currentProduct.type!=='cruise'||isManualMode())return;
-        const c=cruiseContext(),rows=cruiseSupply.stockRows(c.product,c.v?.ship||'ideal');
+        const c=cruiseContext(),rows=cruiseSupply.stockRows(c.product,c.v?.ship);
         if(c.v&&pageParams.get('cruiseProduct')){currentProduct.name=c.p.name;currentProduct.meta=(window.CaesarCruiseResources.ships.find(s=>s.id===c.v.ship)?.name||c.v.ship)+' / '+c.v.days+'天';}
         if(rows.length)currentProduct.stocks=rows;
-        if(c.v&&presetStockOverride){const price=cruiseSupply.rates(c,c.stocks[0]?.code);presetStockOverride=[c.v.date,pageParams.get('scheduleNo')||c.v.id,'航次余'+c.stocks.reduce((n,st)=>n+window.CaesarCruiseInventory.count(c.s,st).available,0)+'间',price?.first||0,['预售','在售'].includes(c.v.status)?c.v.status:'已关闭','tag tag-blue'];}
+        if(c.v&&presetStockOverride){
+          const scheduleNo=pageParams.get('scheduleNo')||c.v.id;
+          const schedule=window.CaesarCruiseScheduleAddons?.schedule(scheduleNo,c.v.id,c.product);
+          const price=cruiseSupply.rates(c,c.stocks[0]?.code);
+          const available=c.stocks.reduce((n,st)=>n+window.CaesarCruiseInventory.count(c.s,st).available,0);
+          presetStockOverride=[schedule?.departure||c.v.date,schedule?.id||scheduleNo,'航次余'+available+'间',price?.first||0,
+            ['预售','在售'].includes(c.v.status)?c.v.status:'已关闭','tag tag-blue'];
+        }
       }
 
       function usesCompositionRows() {
@@ -1523,7 +1549,7 @@
       }
 
       function ensureCompositionRows() {
-        if (currentProduct.type === 'cruise') {cruiseBooking.context(selectedPlanName());cruiseBooking.supply(cruiseContext());}
+        if (currentProduct.type === 'cruise') {cruiseBooking.context(selectedPlanName());cruiseBooking.supply(cruiseContext(),saleCompositionRows);}
         if (!usesCompositionRows()) {
           saleCompositionRows = [];
           return;
@@ -1570,7 +1596,7 @@
         ensureCompositionRows();
         return saleCompositionRows.reduce(function (sum, row) {
           return sum + compositionRowTotal(row);
-        }, 0) + (currentProduct.type === 'cruise' ? cruiseBooking.services(saleCompositionRows).reduce((sum, item) => sum + item.amount, 0) : 0);
+        }, 0);
       }
 
       function compositionCountValue(id) {
@@ -1584,7 +1610,7 @@
       function compositionPriceGroups() {
         if (!usesCompositionRows()) return [];
         ensureCompositionRows();
-        if (currentProduct.type === 'cruise') return saleCompositionRows.flatMap(row => cruiseBooking.quoteRow(row, cruiseRates(row))).concat(cruiseBooking.services(saleCompositionRows).map(item => ({ title: item.name, meta: item.quantity + '人参加', total: item.amount, lines: item.lines })));
+        if (currentProduct.type === 'cruise') return saleCompositionRows.flatMap(row => cruiseBooking.quoteRow(row, cruiseRates(row)));
         return saleCompositionRows.map(function (row) {
           const lines = priceRowsForSpec(row.spec).map(function (item) {
             const quantity = Number(row[item.id] || 0);
@@ -1842,15 +1868,23 @@
                     return '<td>' + compositionStepper(row, column) + '</td>';
                   }).join('') +
                   '<td' + actionCellStyle + '><button class="table-link table-link-danger" type="button" data-remove-composition-row="' + escapeHtml(row.id) + '"' + removeDisabled + '>删除</button></td>' +
-                '</tr>' + (currentProduct.type === 'cruise' ? cruiseBooking.roomHtml(row, cruiseRates(row)) : '');
+                '</tr>' + (currentProduct.type === 'cruise' ? cruiseBooking.roomHtml(row, cruiseRates(row), saleCompositionRows) : '');
               }).join('') + '</tbody>' +
             '</table>' +
-          '</div>' + (currentProduct.type === 'cruise' ? cruiseBooking.servicesHtml(saleCompositionRows) : '') +
+          '</div>' +
         '</div>';
         renderOccupancySummary();
       }
 
       function renderCounts() {
+        const isCruise = currentProduct.type === 'cruise';
+        document.getElementById('cruiseLeadPassengerField').hidden = !isCruise;
+        ['contactName','contactPhone'].forEach(id=>{
+          document.querySelector('label[for="'+id+'"] .req').hidden=isCruise;
+        });
+        const media = document.getElementById('cruisePublishedMedia');
+        if (isCruise) window.CaesarCruiseProductMedia?.renderPublished(media,{id:cruiseContext()?.p?.id||'',name:currentProduct.name});
+        else { media.hidden=true; media.replaceChildren(); }
         const peopleSection = countRows.closest('.booking-section');
         if (peopleSection) peopleSection.classList.toggle('booking-composition-section', usesCompositionRows());
         if (isManualMode()) {
@@ -1974,7 +2008,8 @@
                 label: line.label,
                 quantity: Number(line.quantity || 0),
                 price: Number(line.price || 0),
-                amount: Number(line.amount || 0)
+                amount: Number(line.amount || 0),
+                ...(currentProduct.type === 'cruise' && line.settlementPrice!=null?{settlementPrice:Number(line.settlementPrice)}:{})
               };
             })
           };
@@ -2055,7 +2090,11 @@
       }
 
       function channelQuotaSnapshot() {
-        if(currentProduct.type==='cruise'){const c=cruiseContext(),items=saleCompositionRows.map(r=>cruiseSupply.allowance(c,r.spec));return {channel:c.channel,allocated:items.reduce((n,a)=>n+a.physical,0),used:0,available:items.reduce((n,a)=>n+a.available,0),quantity:occupancyQuantitySnapshot(),unit:'间'};}
+        if(currentProduct.type==='cruise'){
+          const c=cruiseContext(),specs=[...new Set(saleCompositionRows.map(r=>r.spec))];
+          const available=specs.reduce((total,spec)=>total+cruiseSupply.allowance(c,spec).physical,0);
+          return {channel:c.channel,available,quantity:occupancyQuantitySnapshot(),unit:'间'};
+        }
         const samples = {
           '门店': { allocated: 5, used: 3 },
           '直客': { allocated: 5, used: 4 },
@@ -2077,7 +2116,7 @@
       function renderChannelQuota() {
         const target = document.getElementById('bookingChannelQuota');
         if (!target) return;
-        if(currentProduct.type==='cruise'&&!isManualMode()){target.dataset.cruiseSupply='';target.hidden=!hasSaleObject;target.innerHTML=cruiseSupply.summary(cruiseContext(),saleCompositionRows);return;}
+        if(currentProduct.type==='cruise'&&!isManualMode()){target.dataset.cruiseSupply='';target.hidden=!hasSaleObject;target.innerHTML=cruiseSupply.summary(cruiseContext(),saleCompositionRows,salesPeopleCountSnapshot());return;}
         delete target.dataset.cruiseSupply;
         if (isManualMode()) {
           target.hidden = true;
@@ -2097,18 +2136,25 @@
         const store = readStored('caesarOrderFinanceEvents');
         if (!store.orders) store.orders = {};
         const typeLabel = orderTypeLabel();
-        const customer = document.getElementById('contactName').value.trim();
+        const leadPassenger = currentProduct.type === 'cruise' ? document.getElementById('cruiseLeadPassenger').value.trim() : '';
+        const customer = document.getElementById('contactName').value.trim() || leadPassenger;
         const phone = document.getElementById('contactPhone').value.trim();
-        const scheduleNo = pageParams.get('scheduleNo') || (stock && stock[1] ? stock[1] : '');
-        const travelDate = pageParams.get('date') || (stock && stock[0] ? stock[0] : '');
+        const requestedSchedule = pageParams.get('scheduleNo') || (stock && stock[1] ? stock[1] : '');
+        const context = currentProduct.type === 'cruise' ? cruiseContext() : null;
+        const linkedSchedule = context && window.CaesarCruiseScheduleAddons?.schedule(requestedSchedule,context.v?.id,context.product);
+        const scheduleNo = linkedSchedule?.id || requestedSchedule;
+        const travelDate = linkedSchedule?.departure || pageParams.get('date') || (stock && stock[0] ? stock[0] : '');
         const amountNumber = calcTotal();
         const discountAmount = discountTotal(discountUsages);
-        const cruiseBookingDetails = currentProduct.type === 'cruise' ? cruiseBooking.snapshot(saleCompositionRows) : null;
+        const ownership = businessOwnershipSnapshot();
+        const cruiseBookingDetails = currentProduct.type === 'cruise' ? cruiseBooking.snapshot(saleCompositionRows,leadPassenger,cruiseRates,ownership) : null;
+        if (cruiseBookingDetails && linkedSchedule) cruiseBookingDetails.tripDates={start:linkedSchedule.departure,end:linkedSchedule.returnDate};
         const createdAt = dateTimeText();
         const confirmedAt = process.status === '已确认' ? createdAt : '';
-        const ownership = businessOwnershipSnapshot();
         const quota = cruiseReservationBefore || channelQuotaSnapshot();
-        const createsOccupation = ['已确认', '占位', '预留'].indexOf(process.status) >= 0 && !isManualMode();
+        const occupiedQuantity=cruiseBookingResult?cruiseBookingResult.locked:quota.quantity;
+        const createsOccupation = occupiedQuantity > 0 && (cruiseBookingResult || ['已确认', '占位', '预留'].includes(process.status)) && !isManualMode();
+        const temporaryOccupation = ['占位','预留'].includes(process.status);
         const occupation = {
           recordNo: createsOccupation ? 'ZY-' + orderNo : '',
           scheduleNo: scheduleNo,
@@ -2117,14 +2163,14 @@
           distributor: ownership.distributor,
           advisor: ownership.salesName,
           specification: usesCompositionRows() ? salesCompositionRowsSnapshot().map(function (row) { return row.spec; }).filter(Boolean).join('、') : selectedPlanName(),
-          quantity: createsOccupation ? quota.quantity : 0,
+          quantity: createsOccupation ? occupiedQuantity : 0,
           unit: quota.unit,
-          status: createsOccupation ? '占用中' : '未占位',
+          status: createsOccupation?'占用中':'未占位',
           occupiedAt: createsOccupation ? createdAt : '',
           quotaBefore: quota.available,
-          quotaAfter: createsOccupation ? Math.max(quota.available - quota.quantity, 0) : quota.available,
-          expiryRule: !createsOccupation ? '不适用（未占位）' : (process.status === '占位' || process.status === '预留' ? '待配置' : '订单确认后持续占用'),
-          ruleVersion: !createsOccupation ? '' : (process.status === '占位' || process.status === '预留' ? '待配置' : '2026年渠道占用规则')
+          quotaAfter: createsOccupation ? Math.max(quota.available - occupiedQuantity, 0) : quota.available,
+          expiryRule: !createsOccupation ? '不适用（未占位）' : cruiseBookingResult ? (temporaryOccupation ? '临时保舱到期释放' : '随订单持续占用') : (temporaryOccupation ? '待配置' : '订单确认后持续占用'),
+          ruleVersion: !createsOccupation ? '' : cruiseBookingResult ? '航次共享舱位' : (temporaryOccupation ? '待配置' : '2026年渠道占用规则')
         };
         store.orders[orderNo] = Object.assign({}, store.orders[orderNo] || {}, {
           orderNo: orderNo,
@@ -2168,7 +2214,9 @@
           orderStatus: process.status,
           paymentStatus: '未收款',
           cruiseBookingDetails: cruiseBookingDetails,
-          resourceStatus: process.status === '待确认' ? '未占位' : isManualMode() ? '服务待受理' : process.inventory,
+          ...(cruiseBookingDetails?{cruiseOrderRemark:document.getElementById('orderRemark').value.trim()}:{}),
+          resourceStatus: cruiseBookingResult?.pending?'舱位待协调':process.status==='待确认'?'未占位':isManualMode()?'服务待受理':process.inventory,
+          ...(cruiseBookingResult?.pending?{cruisePendingCabins:cruiseBookingResult.pending}:{}),
           resourceMeta: isManualMode() ? (currentProduct.manualServiceType + ' / 服务待受理') : ((salesPeopleCountSnapshot() || 0) + '人'),
           docStatus: '待补资料',
           productMeta: currentProduct.meta || '',
@@ -2207,7 +2255,8 @@
           confirmedAt: confirmedAt,
           receivableStatus:confirmedAt?'已生效':'未生成',receivableNo:confirmedAt?'YS-'+orderNo:''
         });
-        writeStored('caesarOrderFinanceEvents', store);
+        if (cruiseBookingResult) window.localStorage.setItem('caesarOrderFinanceEvents', JSON.stringify(store));
+        else writeStored('caesarOrderFinanceEvents', store);
         return store.orders[orderNo];
       }
 
@@ -2626,8 +2675,13 @@
           if (hasEmptyLine) missing.push(compositionKindLabel() + '人数');
         }
         if (currentProduct.type === 'group' && countValue('singleRoom') > salesPeopleCountSnapshot()) missing.push('单房差人数不能超过出行人数');
-        if (!document.getElementById('contactName').value.trim()) missing.push('联系人');
-        if (!document.getElementById('contactPhone').value.trim()) missing.push('手机号');
+        if (currentProduct.type === 'cruise') {
+          if (!document.getElementById('cruiseLeadPassenger').value.trim()) missing.push('首位出行人姓名');
+          if (!saleCompositionRows.some(row=>Number(row.adultOccupancy)>0)) missing.push('成人数');
+        } else {
+          if (!document.getElementById('contactName').value.trim()) missing.push('联系人');
+          if (!document.getElementById('contactPhone').value.trim()) missing.push('手机号');
+        }
         if (calcTotal() <= 0) missing.push('人数/份数');
         if ((currentProduct.type === 'cruise' || currentProduct.type === 'train') && countValue('adultOccupancy') + countValue('childOccupancy') + countValue('thirdFourth') <= 0) {
           missing.push(currentProduct.type === 'cruise' ? '占位乘客' : '占位乘客');
@@ -2663,11 +2717,14 @@
         const arrangement = crossArrangement();
         if (relation && (!arrangement || !['instant', 'request'].includes(arrangement.confirmation))) issues.push('资源确认方式尚未明确');
         if (currentProduct.type === 'cruise') {
+          const context=cruiseContext();
           issues.push(...cruiseBooking.issues(saleCompositionRows, cruiseRates, mode));
           const cruiseStock = selectedStock();
           if (/停售|未发布|已关闭|不可售/.test(cruiseStock[4] || '')) issues.push('所选航次当前不可售');
-          if (mode === 'pending') return issues;
-          issues.push(...cruiseSupply.issues(cruiseContext(),saleCompositionRows));
+          if(context.v&&context.linked)issues.push(...cruiseSupply.passengerIssues(context,salesPeopleCountSnapshot()));
+          const schedule=window.CaesarCruiseScheduleAddons?.schedule(pageParams.get('scheduleNo')||cruiseStock[1],context.v?.id,context.product);
+          if(schedule?.registrationDeadline&&dateTimeText().slice(0,10)>schedule.registrationDeadline)issues.push('本团期已过收客截止日');
+          issues.push(...cruiseSupply.issues(context,saleCompositionRows));
           if (mode === 'confirm') issues.push('船方确认及付款条件尚待核对，请先提交待确认');
           return issues;
         }
@@ -2709,8 +2766,14 @@
           : ({ group: 'KS', customProject: 'KSMICE', cruise: 'KSCZ', train: 'KSTR', free: 'KSFT', study: 'KSST', single: 'KSSV' }[currentProduct.type] || 'KS');
         const now = new Date();
         const dateCode = String(now.getFullYear()) + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0');
-        const seed = String(Date.now()).slice(-5);
-        return prefix + dateCode + seed;
+        let sequence = Date.now();
+        if (currentProduct.type !== 'cruise') return prefix + dateCode + String(sequence).slice(-5);
+        const existing = readStored('caesarOrderFinanceEvents').orders;
+        let order;
+        do {
+          order = prefix + dateCode + String(sequence++).slice(-5);
+        } while (existing?.[order]);
+        return order;
       }
 
       function sourceText() {
@@ -2722,7 +2785,17 @@
         return source + ' / ' + document.getElementById('storeName').value + ' / ' + document.getElementById('salesName').value;
       }
 
+      let submittingCruise = false;
       function showResult() {
+        if (currentProduct.type !== 'cruise' || processingMode() === 'draft' || !window.navigator.locks) return commitBooking();
+        if (submittingCruise || bookingFormView.hidden) return;
+        submittingCruise = true;
+        window.navigator.locks.request('caissa-cruise-booking', commitBooking)
+          .catch(() => window.alert('订单未能保存，请重试。'))
+          .finally(() => { submittingCruise = false; });
+      }
+
+      function commitBooking() {
         const missing = validate();
         if (missing.length) {
           window.alert('请先补充：' + missing.join('、'));
@@ -2737,7 +2810,14 @@
         const isPending = processingMode() === 'pending';
         const orderNo = (isDraft ? 'DRAFT-' : '') + generatedOrderNo();
         cruiseReservationBefore=currentProduct.type==='cruise'?channelQuotaSnapshot():null;
-        if(currentProduct.type==='cruise'&&!isDraft&&!isPending){try{cruiseSupply.hold(cruiseContext(),saleCompositionRows,orderNo,document.getElementById('contactName').value,cruiseBooking.snapshot(saleCompositionRows).lockExpiry);}catch(error){window.alert(error.message);return;}}
+        cruiseBookingResult=null;
+        if(currentProduct.type==='cruise'&&!isDraft){
+          const context=cruiseContext();
+          const customer = document.getElementById('contactName').value.trim() || document.getElementById('cruiseLeadPassenger').value.trim();
+          try{
+            cruiseBookingResult=cruiseSupply.record(context,saleCompositionRows,orderNo,customer,cruiseBooking.snapshot(saleCompositionRows).lockExpiry,processingMode(),salesPeopleCountSnapshot());
+          }catch(error){window.alert(error.message);return;}
+        }
         const process = processProfile();
         const stock = selectedStock();
         const discounts = currentDiscountUsages();
@@ -2775,12 +2855,21 @@
           if (sourceContext.amount) detailParams.set('amount', sourceContext.amount);
           if (sourceContext.people) detailParams.set('people', sourceContext.people);
         }
-        const createdOrder = isDraft || crossCompanyRelation()
-          ? { createdAt: dateTimeText(), confirmedAt: !isDraft && process.status === '已确认' ? dateTimeText() : '', businessOwnership: businessOwnershipSnapshot() }
-          : saveCreatedOrderSnapshot(orderNo, stock, total, customerPayableText, process, discounts);
+        let createdOrder;
+        try {
+          createdOrder = isDraft || (crossCompanyRelation() && !cruiseBookingResult)
+            ? { createdAt: dateTimeText(), confirmedAt: !isDraft && process.status === '已确认' ? dateTimeText() : '', businessOwnership: businessOwnershipSnapshot() }
+            : saveCreatedOrderSnapshot(orderNo, stock, total, customerPayableText, process, discounts);
+        } catch (error) {
+          if (!cruiseBookingResult) throw error;
+          cruiseSupply.discard(orderNo);
+          cruiseBookingResult = null;
+          window.alert('订单未能保存，请重试。');
+          return;
+        }
         createdDetailHref = 'orders-detail.html?' + detailParams.toString();
         document.getElementById('createdTitle').textContent = (isDraft ? '已保存草稿 ' : '已生成销售订单 ') + orderNo;
-        document.getElementById('createdText').textContent = isDraft ? '草稿已保存，未占用名额。' : isPending ? '待确认订单已提交，未占用名额。' : isManualMode()
+        document.getElementById('createdText').textContent = isDraft ? '草稿已保存，未占用名额。' : isPending ? (cruiseBookingResult ? '待确认订单已提交，已占用航次舱位和本产品报名名额。' : '待确认订单已提交，未占用名额。') : isManualMode()
           ? process.status + '订单已生成，单项服务已进入服务单受理。'
           : (sourceContext.isSingleGroup ? '客户专属项目订单已生成，合同、阶段收款计划和项目团按来源承接。' : process.status + '订单已生成，客户需收与优惠使用明细已记录。');
         document.getElementById('createdOrderNo').textContent = orderNo;
@@ -2788,7 +2877,11 @@
         document.getElementById('createdStock').textContent = isDraft && !hasSaleObject && !isManualMode() ? '未选择' : isManualMode()
           ? (currentProduct.manualDisplay || stock[0])
           : currentProduct.stockLabel + ' ' + stock[1];
-        document.getElementById('createdContact').textContent = document.getElementById('contactName').value.trim() + ' / ' + document.getElementById('contactPhone').value.trim();
+        const createdContact=document.getElementById('contactName').value.trim();
+        const createdPhone=document.getElementById('contactPhone').value.trim();
+        document.getElementById('createdContact').textContent=currentProduct.type==='cruise'
+          ? [createdContact||document.getElementById('cruiseLeadPassenger').value.trim(),createdPhone].filter(Boolean).join(' / ')
+          : createdContact+' / '+createdPhone;
         document.getElementById('createdAmount').textContent = total;
         document.getElementById('createdAmount').previousElementSibling.textContent=createdOrder.confirmedAt?'订单应收':'预计应收';
         document.getElementById('createdDiscount').textContent = discountText;
@@ -2800,7 +2893,7 @@
         document.getElementById('createdOwnership').textContent = createdOrder.businessOwnership.productOrg + ' / ' + createdOrder.businessOwnership.salesBranch + ' / ' + createdOrder.businessOwnership.channelCategory;
         document.querySelector('.booking-created-finance').hidden = isDraft;
         document.getElementById('createdNextSteps').closest('section').hidden = isDraft;
-        const financeItems = isPending ? ['订单：待确认', '库存占用：未占位', '客户需收：' + customerPayableText + ' 待收'] : isManualMode() ? [
+        const financeItems = isPending ? ['订单：待确认', '库存占用：' + process.inventory, '客户需收：' + customerPayableText + ' 待收'] : isManualMode() ? [
           '订单：单项服务订单已生成',
           '客户需收：' + customerPayableText + ' 待收',
           '应收币种：' + receivableCurrencyValue(),
@@ -2822,7 +2915,12 @@
         ];
         financeItems.unshift(crossCompanyRelation() ? (createdOrder.confirmedAt ? '后续办理：客户收款、合同签署；内部结算由财务办理' : '资源待确认，确认后承接收款与合同办理') : createdOrder.confirmedAt?'应收：订单确认后自动生成，无需财务审核金额':'应收：尚未生成，确认订单后生效；可登记真实预收款');
         if(!createdOrder.confirmedAt)financeItems.forEach(function(v,i){financeItems[i]=v.replace('客户需收：','预计需收：').replace(' 待收','');});
-        if (currentProduct.type === 'cruise') { const details = cruiseBooking.snapshot(saleCompositionRows); financeItems.push(details.plan.name + ' / ' + salesPeopleCountSnapshot() + '人 / ' + occupancyQuantitySnapshot() + '间', '税费' + details.feeMode + '；所选服务：' + details.services.map(item => item.name + (item.included ? '（已含）' : ' ' + money(item.amount))).join('、'), '订金 ' + money(details.deposit) + ' / ' + details.depositDate + '；尾款 ' + money(customerPayable - Number(details.deposit)) + ' / ' + details.balanceDate); if (!isDraft && !isPending) financeItems.push('临时保舱到期：' + details.lockExpiry.replace('T', ' ')); }
+        if (currentProduct.type === 'cruise') {
+          const details=cruiseBooking.snapshot(saleCompositionRows);
+          financeItems.push(details.plan.name + ' / ' + salesPeopleCountSnapshot() + '人 / ' + occupancyQuantitySnapshot() + '间',
+            '订金 ' + money(details.deposit) + ' / ' + details.depositDate + '；尾款 ' + money(customerPayable - Number(details.deposit)) + ' / ' + details.balanceDate);
+          if(cruiseBookingResult?.locked&&['hold','reserve'].includes(processingMode()))financeItems.push('临时保舱到期：' + details.lockExpiry.replace('T', ' '));
+        }
         document.getElementById('createdFinanceItems').innerHTML = financeItems.map(function (item) { return '<span class="finance-link-item">' + item + '</span>'; }).join('');
         const nextSteps = isManualMode() ? [
           ['收款', '打开订单收款抽屉，支持预存账户扣款或登记付款信息'],
@@ -2935,6 +3033,7 @@
         });
         if (!row) return;
         row.spec = select.value;
+        if(currentProduct.type==='cruise')row.rooms.forEach(room=>delete room.roomNo);
         syncCompositionRow(row, 'spec');
         renderCounts();
         renderFee();

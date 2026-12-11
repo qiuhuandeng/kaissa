@@ -1,27 +1,79 @@
 (function(){
- 'use strict';const R=window.CaesarCruiseSalesRules,e=R.escape;
- function samples(){return R.templates.map(t=>Object.assign(R.clone(t),{status:'有效销售价',currency:'CNY',unit:'人',min:1,max:t.capacity,audience:'成人及儿童',start:'2026-11-12',end:'2026-11-19',included:t.id==='insurance',ship:'理想号',route:'地中海西线'}));}
- function mount(){
-  document.getElementById('addonPrice').previousElementSibling.textContent='成人单价';document.getElementById('addonMin').parentElement.previousElementSibling.textContent='本单数量范围';const heads=document.getElementById('addonPriceRows').closest('table').querySelectorAll('th');heads[3].textContent='人数上限';heads[4].textContent='选择要求';
-  const name=document.getElementById('addonName');name.innerHTML=R.templates.map(t=>'<option value="'+e(t.name)+'">'+e(t.name)+'</option>').join('')+'<option>其他</option>';
-  document.getElementById('addonPriceDrawer').querySelector('.form-grid').insertAdjacentHTML('beforeend','<div class="cruise-addon-fields form-grid" id="cruiseAddonFields">'+[
-   ['参考服务','<select id="cruiseAddonTemplate" class="form-control">'+R.templates.map(t=>'<option value="'+t.id+'">'+e(t.category+' / '+t.name)+'</option>').join('')+'</select>'],
-   ['儿童单价','<input id="cruiseAddonChildPrice" class="form-control" type="number" min="0" value="150">'],
-   ['服务供应商','<input id="cruiseAddonSupplier" class="form-control" value="欧洲接送车队">'],
-   ['本航次人数上限','<input id="cruiseAddonCapacity" class="form-control" type="number" min="0" value="40">'],
-   ['选择要求','<select id="cruiseAddonRequired" class="form-control"><option value="no">可选</option><option value="yes">必选</option></select>'],
-   ['收费方式','<select id="cruiseAddonIncluded" class="form-control"><option value="no">另收</option><option value="yes">方案已含</option></select>'],
-   ['同组互斥','<input id="cruiseAddonExclusive" class="form-control" value="机场接驳" placeholder="无则留空">'],
-   ['适用船只／线路','<input id="cruiseAddonScope" class="form-control" value="理想号 / 地中海西线">']
-  ].map(([label,field])=>'<div class="form-group"><label class="form-label">'+label+'</label>'+field+'</div>').join('')+'</div>');
-  document.getElementById('cruiseAddonTemplate').addEventListener('change',function(){const t=R.templates.find(x=>x.id===this.value);document.getElementById('addonName').value=t.name;document.getElementById('addonPrice').value=t.price;document.getElementById('addonUnit').value='人';document.getElementById('addonResource').value=t.resource;document.getElementById('addonStatus').value='有效销售价';document.getElementById('addonStatus').dispatchEvent(new Event('change'));open(t);});
- }
- function open(item){
-  const t=Object.assign({},R.templates.find(x=>x.name===item.name)||R.templates[0],item);
-  const vals={Template:t.id,ChildPrice:t.childPrice,Supplier:t.supplier,Capacity:t.capacity,Required:t.required?'yes':'no',Included:t.included?'yes':'no',Exclusive:t.exclusive,Scope:t.scope||'理想号 / 地中海西线'};
-  Object.keys(vals).forEach(k=>document.getElementById('cruiseAddon'+k).value=vals[k]??'');
- }
- function read(item){const v=k=>document.getElementById('cruiseAddon'+k).value;return Object.assign(item,{id:v('Template'),childPrice:item.status==='免费'?0:Number(v('ChildPrice')),supplier:v('Supplier'),capacity:Number(v('Capacity')),required:v('Required')==='yes',included:v('Included')==='yes',exclusive:v('Exclusive'),scope:v('Scope')});}
- function row(item,index){return '<tr><td><strong>'+e(item.name)+'</strong><br><span class="text-muted">'+e(item.supplier)+'</span></td><td>'+e(item.status)+'</td><td>'+e(item.included?'方案已含':item.status==='免费'?'免费':'成人 ¥'+item.price+' / 儿童 ¥'+item.childPrice)+'／'+e(item.unit)+'</td><td>'+e(item.capacity)+'人上限</td><td>'+e(item.required?'必选':'可选')+'<br><span class="text-muted">'+e(item.exclusive?'互斥：'+item.exclusive:'无互斥')+'</span></td><td>'+e(item.start)+' 至 '+e(item.end)+'</td><td>'+e(item.resource)+'</td><td><button class="table-link" type="button" data-edit-addon="'+index+'">编辑</button></td></tr>';}
- window.CaesarCruiseAddonEditor={mount,samples,open,read,row};
+  'use strict';
+  const model=window.CaesarCruiseScheduleAddons;
+  const escape=window.CaesarCruiseSalesRules.escape;
+  const $=id=>document.getElementById(id);
+  let scheduleId='';
+  const fields=[
+    ['cruiseAddonName','附加费名称','text',''],
+    ['cruiseAddonSale','外卖价（元）','number',''],
+    ['cruiseAddonSettlement','结算价（元）','number',''],
+    ['cruiseAddonCapacity','名额上限（选填）','number','不限'],
+    ['cruiseAddonNote','价格说明／备注','textarea','']
+  ];
+
+  function mount(){
+    $('addonPriceTitle').textContent='团期附加费';
+    $('openAddAddon').textContent='新增附加费';
+    const row=$('addonPriceRows').closest('table').tHead.rows[0];
+    row.innerHTML=['附加费名称','外卖价','结算价','名额／已选','价格说明／备注','操作'].map(text=>'<th>'+text+'</th>').join('');
+    const original=$('addonName').closest('.form-grid');
+    Array.from(original.children).filter(child=>!child.querySelector('#addonPriceError')).forEach(child=>child.hidden=true);
+    original.insertAdjacentHTML('afterbegin',fields.map(([id,name,type,placeholder])=>{
+      const input=type==='textarea'?'<textarea class="form-control" id="'+id+'" rows="2"></textarea>':
+        '<input class="form-control" id="'+id+'" type="'+type+'" placeholder="'+placeholder+'" '+(type==='number'?'min="0" step="'+(id.endsWith('Capacity')?'1':'0.01')+'"':'')+'>';
+      return '<div class="form-group"><label class="form-label" for="'+id+'">'+name+'</label>'+input+'</div>';
+    }).join(''));
+    const add=$('openAddAddon'),actions=document.createElement('div');
+    actions.className='btn-group';
+    add.before(actions);
+    actions.innerHTML='<button id="exportCruiseAddons" class="btn btn-secondary btn-sm" type="button" disabled>导出附加服务</button>';
+    actions.append(add);
+    $('exportCruiseAddons').onclick=()=>exportRows();
+    $('addonPriceRows').addEventListener('click',event=>{
+      const button=event.target.closest('[data-export-cruise-addon]');
+      if(button)exportRows(button.dataset.exportCruiseAddon);
+    });
+    window.addEventListener('storage',event=>{
+      if(scheduleId&&event.key==='caesarOrderFinanceEvents')render(scheduleId);
+    });
+    window.addEventListener('pageshow',event=>{
+      if(scheduleId&&event.persisted)render(scheduleId);
+    });
+  }
+
+  function open(item={}){
+    const values=[item.name,item.salePrice,item.settlementPrice,item.capacity,item.note];
+    fields.forEach(([id],index)=>$(id).value=values[index]??'');
+  }
+
+  function save(scheduleId,id){
+    const [name,salePrice,settlementPrice,capacity,note]=fields.map(([id])=>$(id).value);
+    return model.withAddonLock(()=>model.saveAddon(scheduleId,{id,name,salePrice,settlementPrice,capacity,note}));
+  }
+
+  function exportRows(addonId){
+    const records=model.participants(scheduleId,addonId);
+    if(!records.length)return window.caesarUI.toast('当前暂无已选附加服务');
+    const rows=[['团期编号','订单号','游客编号','游客姓名','项目编号','附加服务','外卖价（元）','结算价（元）','价格说明','调整备注'],
+      ...records.map(row=>[row.scheduleId,row.orderNo,row.personId,row.personName,row.addonId,row.name,row.salePrice,row.settlementPrice,row.note,row.adjustmentNote])];
+    const url=URL.createObjectURL(new Blob([window.CaesarCruiseRoster.csv(rows)],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=scheduleId+'-'+(addonId?addonId+'-':'')+'附加服务名单.csv';
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+
+  function money(value){return value===0?'免费':'¥'+Number(value).toLocaleString('zh-CN');}
+  function render(id){
+    scheduleId=id;
+    const rows=model.rules(id),participants=model.participants(id),counts=new Map();
+    for(const line of participants)counts.set(line.addonId,(counts.get(line.addonId)||0)+1);
+    $('exportCruiseAddons').disabled=!participants.length;
+    $('addonPriceRows').innerHTML=rows.map((item,index)=>{
+      const used=counts.get(item.id)||0;
+      const exportButton=used?'<button class="table-link" type="button" data-export-cruise-addon="'+escape(item.id)+'">导出客人</button>':'';
+      return '<tr><td><strong>'+escape(item.name)+'</strong></td><td>'+money(item.salePrice)+'</td><td>'+money(item.settlementPrice)+'</td><td>'+escape(item.capacity??'不限')+'／'+used+'</td><td>'+escape(item.note||'—')+'</td><td><button class="table-link" type="button" data-edit-addon="'+index+'">编辑</button>'+exportButton+'</td></tr>';
+    }).join('')||'<tr><td colspan="6" class="text-muted">暂无附加费</td></tr>';
+  }
+  window.CaesarCruiseAddonEditor={mount,open,save,render};
 })();

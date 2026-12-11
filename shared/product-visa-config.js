@@ -6,6 +6,7 @@
 
   var params = new URLSearchParams(window.location.search);
   var pageKind = routePage ? (params.get('type') || routePage.dataset.routeKind || 'outbound') : 'study';
+  var cruisePage = /cruise|邮轮/i.test(pageKind) && routePage && !routePage.hasAttribute('data-supplier-route-edit');
   var travelType = params.get('travelType') || '';
   var studyDestination = studyPage ? document.getElementById('destination') : null;
   var studyDestinationText = studyDestination ? studyDestination.value : '';
@@ -48,8 +49,9 @@
     var profile = profiles[code] || profiles.FR;
     return [
       '<article class="product-visa-plan" data-product-visa-plan>',
-      '<div class="product-visa-plan-head"><div><span>签证方案</span><strong>方案' + (index + 1) + '</strong></div>',
-      index ? '<button class="btn btn-secondary btn-sm" type="button" data-remove-product-visa>移除</button>' : '<span class="tag tag-green">主方案</span>',
+      '<div class="product-visa-plan-head"><div><span>签证方案</span><strong' + (cruisePage ? ' data-visa-plan-number' : '') + '>方案' + (index + 1) + '</strong></div>',
+      cruisePage ? '<label><input type="checkbox" data-visa-plan-selected checked> 本线路采用</label>' : '',
+      index || cruisePage ? '<button class="btn btn-secondary btn-sm" type="button" data-remove-product-visa>移除</button>' : '<span class="tag tag-green">主方案</span>',
       '</div>',
       '<div class="form-grid product-visa-form-grid">',
       '<div class="form-group"><label class="form-label">办理国家/主申请国 <span class="req">*</span></label><select class="form-control" data-product-visa-country>',
@@ -117,10 +119,9 @@
   function selfLineFormsHtml() {
     var normalizedKind = /cruise|邮轮/i.test(pageKind) ? 'cruise' : /train|专列/i.test(pageKind) ? 'train' : /free|自由行/i.test(pageKind) ? 'free' : 'group';
     if (normalizedKind === 'cruise') {
-      return [
-        lineVisaFormHtml('阳台舱优选', '巴塞罗那 / 马赛 / 热那亚 / 那不勒斯', ['FR'], true),
-        lineVisaFormHtml('套房礼遇', '西地中海航线', ['FR'], false)
-      ].join('');
+      return Array.from(routePage.querySelectorAll('[data-plan-switch]'), function(button){
+        return lineVisaFormHtml(button.dataset.planName, button.dataset.planName, ['FR'], button.classList.contains('active'));
+      }).join('');
     }
     if (normalizedKind === 'train') {
       return [
@@ -188,6 +189,7 @@
   var addButton = section.querySelector('[data-add-product-visa]');
   var readiness = section.querySelector('[data-product-visa-readiness]');
   var storageKey = 'caesar-product-self-visa-' + pageKind;
+  var cruiseStorageKey = 'caissa.cruise.visa-schemes.' + (params.get('productId') || params.get('id') || params.get('productName') || params.get('routeCode') || 'ideal');
   var savedVisaConfigJson = '';
   var visaConfigDirty = false;
 
@@ -250,7 +252,8 @@
       var agencyAllowed = needsPlan && modeHasValue(lineModes, 'agency');
       linePanel.querySelectorAll('[data-product-visa-mode-field]').forEach(function (modeField) {
         var isPlanModes = modeField.hasAttribute('data-product-visa-plan-modes');
-        var invalid = needsPlan && (!isPlanModes || agencyAllowed) && !modeField.querySelector('[data-product-visa-mode]:checked');
+        var applicable = !cruisePage || !isPlanModes || !!modeField.closest('[data-product-visa-plan]')?.querySelector('[data-visa-plan-selected]:checked');
+        var invalid = applicable && needsPlan && (!isPlanModes || agencyAllowed) && !modeField.querySelector('[data-product-visa-mode]:checked');
         modeField.classList.toggle('is-invalid', invalid);
         modeField.querySelectorAll('[data-product-visa-mode]').forEach(function (field) {
           field.setAttribute('aria-invalid', invalid ? 'true' : 'false');
@@ -271,23 +274,42 @@
   }
 
   function collectSavedVisaConfig() {
+    if (cruisePage) {
+      var containers=Array.from(section.querySelectorAll('[data-line-form-panel]'));
+      if (!containers.length) containers=[section];
+      return {lines:Object.fromEntries(containers.map(container=>[
+        container.dataset.lineFormPanel || 'product', saveCruiseVisaPanel(container)
+      ]))};
+    }
     return Array.from(section.querySelectorAll('[data-product-visa-persist]')).map(function (field) {
       return field.type === 'checkbox' ? { checked: field.checked } : { value: field.value };
     });
   }
 
   function saveVisaConfig() {
-    if (!selfProductPage) return;
+    if (!selfProductPage && !cruisePage) return;
     try {
       savedVisaConfigJson = JSON.stringify(collectSavedVisaConfig());
-      window.sessionStorage.setItem(storageKey, savedVisaConfigJson);
+      window.sessionStorage.setItem(cruisePage ? cruiseStorageKey : storageKey, savedVisaConfigJson);
       visaConfigDirty = false;
     } catch (error) {}
   }
 
   function restoreVisaConfig() {
-    if (!selfProductPage) return;
+    if (!selfProductPage && !cruisePage) return;
     try {
+      if (cruisePage) {
+        var stored=JSON.parse(window.sessionStorage.getItem(cruiseStorageKey) || '{}');
+        if(stored.lines){
+          var containers=Array.from(section.querySelectorAll('[data-line-form-panel]'));
+          if(!containers.length)containers=[section];
+          containers.forEach(function(container){
+            var entry=stored.lines[container.dataset.lineFormPanel || 'product'];
+            if(entry)restoreCruiseVisaPanel(container,entry);
+          });
+          return;
+        }
+      }
       var saved = JSON.parse(window.sessionStorage.getItem(storageKey) || '[]');
       section.querySelectorAll('[data-product-visa-persist]').forEach(function (field, index) {
         var value = saved[index];
@@ -296,6 +318,47 @@
         else if (Object.prototype.hasOwnProperty.call(value, 'value')) field.value = value.value;
       });
     } catch (error) {}
+  }
+
+  function saveCruiseVisaPanel(container){
+    function collect(scope, selector){
+      return Array.from(scope.querySelectorAll(selector)).map(field=>field.type==='checkbox'?field.checked:field.value);
+    }
+    return {
+      fields:Array.from(container.querySelectorAll('[data-product-visa-persist]'))
+        .filter(field=>!field.closest('[data-product-visa-plan]')).map(field=>field.type==='checkbox'?field.checked:field.value),
+      plans:Array.from(container.querySelectorAll('[data-product-visa-plan]')).map(plan=>({
+        country:plan.querySelector('[data-product-visa-country]').value,
+        fields:collect(plan,'input,select,textarea')
+      }))
+    };
+  }
+
+  function restoreCruiseVisaPanel(container,stored){
+    function fill(fields,values){
+      fields.forEach(function(field,i){
+        if(values[i]==null)return;
+        if(field.type==='checkbox')field.checked=values[i]===true;
+        else field.value=values[i];
+      });
+    }
+    var list=container.querySelector('[data-product-visa-list]');
+    if(!list)return;
+    list.innerHTML=(stored.plans||[]).map((plan,i)=>planHtml(i,plan.country)).join('');
+    Array.from(list.children).forEach((plan,i)=>fill(plan.querySelectorAll('input,select,textarea'),stored.plans[i].fields));
+    fill(Array.from(container.querySelectorAll('[data-product-visa-persist]')).filter(field=>!field.closest('[data-product-visa-plan]')),stored.fields||[]);
+  }
+
+  function addCruiseLine(name,from,copy){
+    if(!cruisePage||!selfProductPage)return;
+    var stack=section.querySelector('.product-visa-line-form-stack');
+    var template=Array.from(stack.children).find(panel=>panel.dataset.lineFormPanel===from);
+    if(Array.from(stack.children).some(panel=>panel.dataset.lineFormPanel===name))return;
+    stack.querySelectorAll('[data-line-form-panel]').forEach(panel=>{panel.hidden=true;panel.classList.remove('active');});
+    stack.insertAdjacentHTML('beforeend',lineVisaFormHtml(name,name,['FR'],true));
+    if(copy&&template)restoreCruiseVisaPanel(stack.lastElementChild,saveCruiseVisaPanel(template));
+    syncPolicyField(stack.lastElementChild.querySelector('[data-product-visa-policy]'));
+    markVisaConfigDirty();
   }
 
   function markVisaConfigDirty() {
@@ -353,7 +416,7 @@
     if (event.target.matches('[data-line-rule-mode]') && window.syncRouteLineRuleCard) {
       window.syncRouteLineRuleCard(event.target.closest('[data-line-rule-card]'));
     }
-    if (event.target.matches('[data-product-visa-persist]')) markVisaConfigDirty();
+    if (event.target.matches('[data-product-visa-persist]')||cruisePage) markVisaConfigDirty();
   });
   section.addEventListener('input', function (event) {
     if (event.target.matches('[data-product-visa-persist]')) markVisaConfigDirty();
@@ -368,12 +431,21 @@
       wrapper.innerHTML = planHtml(currentPlanList.children.length, currentPlanList.children.length === 1 ? 'JP' : 'US');
       currentPlanList.appendChild(wrapper.firstElementChild);
       syncModeField(currentPlanList.lastElementChild.querySelector('[data-product-visa-plan-modes]'));
+      if(cruisePage)markVisaConfigDirty();
       return;
     }
     var remove = event.target.closest('[data-remove-product-visa]');
-    if (remove) remove.closest('[data-product-visa-plan]').remove();
+    if (remove) {
+      var plan=remove.closest('[data-product-visa-plan]');
+      var list=plan.parentElement;
+      plan.remove();
+      if(cruisePage){
+        Array.from(list.children).forEach((row,i)=>{row.querySelector('[data-visa-plan-number]').textContent='方案'+(i+1);});
+        markVisaConfigDirty();
+      }
+    }
   });
-  if (selfProductPage) {
+  if (selfProductPage || cruisePage) {
     routePage.addEventListener('click', function (event) {
       var action = event.target.closest('[data-route-save], [data-route-submit], [data-route-next]');
       if (!action) return;
@@ -403,7 +475,8 @@
   validateModes({ showFeedback: false });
   window.ProductVisaConfig = Object.assign(window.ProductVisaConfig || {}, {
     validateHandlingModes: validateModes,
-    saveHandlingModes: saveVisaConfig
+    saveHandlingModes: saveVisaConfig,
+    addCruiseLine:addCruiseLine
   });
   if (window.initRouteLineRuleCards) window.initRouteLineRuleCards(section);
 })();

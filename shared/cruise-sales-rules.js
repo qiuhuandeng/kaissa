@@ -20,14 +20,42 @@
     return { first,second:first,third,fourth:third-2000,child:get('childOccupancy',23800),childNoBerth:get('childNoBerth',10800),single:8800,portTax:get('portTax',1850),service:600,fuel:0,maximum:/套房/.test(spec)?3:4 };
   }
   function quoteRoom(room, rates, feeMode) {
+    if(rates.pricingVersion===2)return quoteCurrentRoom(room,rates);
     feeMode=rates.feeMode||feeMode;
     const people=room.people||[], lines=people.map((p,i)=>{
       const key=p.kind==='child'&&['child','childNoBerth'].includes(p.basis)?p.basis:['first','second','third','fourth'][i];
       return {label:'第'+(i+1)+'人 · '+(p.kind==='child'?'儿童（'+p.age+'岁）':'成人')+' · '+(key==='child'?'儿童价':key==='childNoBerth'?'儿童不占床价':'同舱人次价'), quantity:1,price:rates[key]||0,amount:rates[key]||0};
     });
-    if(people.length===1)lines.push({label:'单人附加费',quantity:1,price:rates.single,amount:rates.single});
+    if(people.length===1)lines.push({label:'单房差',quantity:1,price:rates.single,amount:rates.single});
     [['港务税','portTax'],['服务费','service'],['燃油费','fuel']].forEach(([label,key])=>{const amount=feeMode==='已含'?0:Number(rates[key]||0);lines.push({label:label+(feeMode==='已含'?'（船票已含，参考¥'+rates[key]+'/人）':'（另收）'),quantity:people.length,price:amount,amount:amount*people.length});});
     return {people:people.length,lines,total:lines.reduce((s,x)=>s+x.amount,0),overCapacity:people.length>rates.maximum};
+  }
+  function quoteCurrentRoom(room,rates){
+    const people=room.people||[];
+    const lines=people.map((guest,i)=>{
+      const child=guest.kind==='child',age=guest.ageMonths??Number(guest.age)*12;
+      const key=farePositionKey(guest,i,rates);
+      const price=Number(rates[key]||0);
+      return {label:'第'+(i+1)+'人 · '+(child?'儿童（'+age+'个月）':'成人'),quantity:1,price,amount:price};
+    });
+    if(people.length===1){
+      const price=Number(rates.single||0);
+      lines.push({label:'单房差',quantity:1,price,amount:price,settlementPrice:rates.singleSettlement==null?null:Number(rates.singleSettlement)});
+    }
+    if(rates.port!=null&&rates.port!==''){
+      const price=Number(rates.port);
+      lines.push({label:'港务税',quantity:people.length,price,amount:price*people.length});
+    }
+    if(Number(rates.service)>0){
+      const price=Number(rates.service);
+      lines.push({label:'服务费',quantity:people.length,price,amount:price*people.length});
+    }
+    return {people:people.length,lines,total:lines.reduce((sum,line)=>sum+line.amount,0),overCapacity:people.length>rates.maximum};
+  }
+  function farePositionKey(guest,index,rates){
+    const age=guest.ageMonths??Number(guest.age)*12;
+    const child=guest.kind==='child'&&age>=Number(rates.childMinMonths??0)&&age<=Number(rates.childMaxMonths??40);
+    return index<2?'adult':(index===2?'third':'fourth')+(child?'Child':'Adult');
   }
   function serviceQuote(items, chosen, included, people) {
     return items.map(item=>{
@@ -37,5 +65,5 @@
       return {id:item.id,name:item.name,included:isIncluded,quantity:people.length,amount:isIncluded?0:adults*item.price+children*item.childPrice,capacity:item.capacity,exceeded:people.length>item.capacity,exclusive:item.exclusive,lines:[{label:item.name+(isIncluded?'（方案已含）':' · 成人'+adults+'人／儿童'+children+'人'),quantity:1,price:isIncluded?0:adults*item.price+children*item.childPrice,amount:isIncluded?0:adults*item.price+children*item.childPrice}]};
     }).filter(Boolean);
   }
-  root.CaesarCruiseSalesRules={clone,escape,templates,plan,tariff,quoteRoom,serviceQuote};
+  root.CaesarCruiseSalesRules={clone,escape,templates,plan,tariff,quoteRoom,farePositionKey,serviceQuote};
 })(typeof window==='undefined'?globalThis:window);

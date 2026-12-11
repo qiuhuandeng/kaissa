@@ -28,10 +28,11 @@
       } else if (retiredCruise === 'guest-preferences') {
         target = 'room-assignments';
         params.set('view', 'preferences');
-      } else if (['voyages', 'voyage-calendar'].includes(retiredCruise) && !params.has('id') && !params.has('voyage') && !params.has('action')) {
+      } else if (['voyages', 'voyage-calendar'].includes(retiredCruise)) {
+        target = (params.get('id') || '').includes('|') ? 'inventory' : 'procurement-orders';
+      } else if (retiredCruise === 'price-calendar') {
         target = 'procurement-orders';
-      } else if (retiredCruise === 'price-calendar' && params.has('voyage')) {
-        params.set('action', 'price');
+        if (params.has('voyage')) params.set('action', 'price');
       }
       url.pathname = url.pathname.replace(/[^/]+\.html$/, target + '.html');
     }
@@ -86,15 +87,6 @@
             { title: "航空公司", href: "resource/resource-airlines.html" },
             { title: "航线库", href: "resource/resource-flight-routes.html" },
             { title: "航司协议", href: "resource/resource-flight-block.html" },
-          ],
-        },
-        {
-          title: "邮轮资源",
-          children: [
-            { title: "船公司", href: "resource/resource-cruise-companies.html" },
-            { title: "船只档案", href: "resource/resource-cruise-ships.html" },
-            { title: "邮轮模板", href: "resource/resource-cruise-routes.html" },
-            { title: "港口", href: "resource/resource-cruise-ports.html" },
           ],
         },
         {
@@ -182,9 +174,7 @@
         { title: "分房管理", children: [
           { title: "房号管理", href: "cruise/room-assignments.html" },
           { title: "名单管理", href: "cruise/passenger-manifests.html" },
-          { title: "救生艇分组", href: "cruise/lifeboat-groups.html" },
-          { title: "用餐分配", href: "cruise/dining-assignments.html" },
-          { title: "其他分组", href: "cruise/service-groups.html" },
+          { title: "分团与领队", href: "cruise/service-groups.html" },
         ] },
       ],
     },
@@ -1643,16 +1633,38 @@
     return breadcrumb;
   }
 
-  function createNotify(count) {
+  function loadNotificationScript(file, globalName) {
+    if (window[globalName]) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = new URL(file, bootScript.src).href;
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  function createNotify() {
     const notify = document.createElement("div");
-    notify.className = "topbar-notify";
-    notify.innerHTML = '<span class="topbar-icon"><svg viewBox="0 0 24 24" aria-hidden="true">' + icons.bell + "</svg></span>";
+    notify.className = "cruise-notify";
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "topbar-notify";
+    trigger.setAttribute("aria-label", "站内消息");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.innerHTML = '<span class="topbar-icon"><svg viewBox="0 0 24 24" aria-hidden="true">' + icons.bell + "</svg></span>";
 
     const badge = document.createElement("span");
     badge.className = "notify-badge";
-    badge.textContent = String(count);
+    badge.hidden = true;
 
-    notify.appendChild(badge);
+    trigger.append(badge);
+    notify.append(trigger);
+    loadNotificationScript("cruise-purchase-model.js", "CaesarCruisePurchase")
+      .then(() => loadNotificationScript("cruise-payment-reminders.js", "CruisePaymentReminders"))
+      .then(() => window.CruisePaymentReminders.mount(notify, trigger, badge, id =>
+        new URL("cruise/procurement-contracts.html?id=" + encodeURIComponent(id), merchantBaseUrl).href))
+      .catch(() => { trigger.disabled = true; });
     return notify;
   }
 
@@ -1721,6 +1733,8 @@
     return fallback;
   }
 
+  const currentUserName = "张三";
+  window.caesarCurrentUser = () => currentUserName;
   window.caesarCompanyContext = () => ({company:currentSubject().name,department:currentScope().name});
   function refreshOrgTopbar() {
     const scope = currentScope();
@@ -1893,7 +1907,7 @@
     userIcon.className = "topbar-user-icon";
     userIcon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons.user + "</svg>";
     const name = document.createElement("span");
-    name.textContent = "张三";
+    name.textContent = currentUserName;
     const arrow = document.createElement("span");
     arrow.className = "topbar-chevron";
     arrow.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons.chevronDown + "</svg>";
@@ -2036,7 +2050,7 @@
 
     const right = document.createElement("div");
     right.className = "topbar-right";
-    right.append(createSubjectDisplay(), createScopeSwitcher(), createNotify(8), createUserMenu());
+    right.append(createSubjectDisplay(), createScopeSwitcher(), createNotify(), createUserMenu());
 
     topbar.append(left, right);
 
@@ -2135,11 +2149,16 @@
   async function loadPage(target, options) {
     const requested = target instanceof URL ? target : new URL(target, window.location.href);
     const url = reportDestination(requested);
-    // Schedule pages need their head dependencies and a fresh document for page-wide listeners.
+    // Schedule pages and the cruise product editor use page-specific styles and ordered dependencies.
     // Keep this in loadPage so links, page tabs, direct callers and history navigation all agree.
     const schedulePages = ["tour/schedules.html", "tour/schedules-detail.html"];
+    const isCruiseProductEditor = route => fileFromUrl(route) === "product/product-cruise-edit.html"
+      || (fileFromUrl(route) === "product/product-self-edit.html" && route.searchParams.get("type") === "cruise");
+    const current = currentRouteUrl || new URL(window.location.href);
     if (schedulePages.includes(fileFromUrl(url))
-      || schedulePages.includes(fileFromUrl(currentRouteUrl || new URL(window.location.href)))) {
+      || schedulePages.includes(fileFromUrl(current))
+      || isCruiseProductEditor(url) || isCruiseProductEditor(current)
+      || url.searchParams.has("cruiseInternal") || current.searchParams.has("cruiseInternal")) {
       window.location.href = url.href;
       return;
     }

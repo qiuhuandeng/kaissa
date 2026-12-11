@@ -55,6 +55,10 @@
     .channel-source-grid {
       margin-top: 12px;
     }
+    .channel-settlement-list-surface[hidden] { display: none; }
+    .cruise-channel-table table { min-width: 1060px; }
+    .cruise-channel-table td:nth-child(n+4):nth-child(-n+6) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .cruise-channel-table .sticky-action { position: sticky; right: 0; width: 70px; background: var(--surface, #fff); }
   </style>
 </head>
 <body>
@@ -90,6 +94,10 @@
         </div>
       </div>
     </section>
+    <nav class="tab-bar" data-filter-tabs aria-label="渠道结算业务">
+      <a class="tab-item active" aria-current="page" href="finance-channel-settlement.html">平台对账</a>
+      <a class="tab-item" href="?view=cruise">邮轮订单结算</a>
+    </nav>
     <section class="table-wrap channel-settlement-table list-surface-table list-table-with-pagination" aria-label="渠道结算列表">
       <table>
         <colgroup>
@@ -189,6 +197,39 @@
     <div class="pagination list-surface-pagination list-pagination-attached">
       <span id="channelPagination">第1-6条/共6条</span>
     </div>
+  </section>
+
+  <section class="list-surface channel-settlement-list-surface" id="cruiseChannelSettlement" hidden>
+    <form class="filter-card filter-card-compact list-surface-filter" id="cruiseChannelFilters" aria-label="邮轮订单结算筛选">
+      <div class="list-surface-filter-actions list-filter-pinned-actions">
+        <button class="btn btn-secondary" type="button" id="exportCruiseChannel">导出结算明细</button>
+      </div>
+      <div class="filter-row">
+        <div class="filter-item">
+          <label class="sr-only" for="cruiseChannelKeyword">订单号、团期、产品或结算对象</label>
+          <input id="cruiseChannelKeyword" type="search" placeholder="订单号、团期、产品或结算对象">
+        </div>
+        <div class="filter-item-sm">
+          <label class="sr-only" for="cruiseChannelState">核价状态</label>
+          <select id="cruiseChannelState"><option value="">全部核价状态</option><option>可结算</option><option>待确认</option><option>待核价</option></select>
+        </div>
+        <div class="filter-actions">
+          <button class="btn btn-secondary btn-filter-search" type="submit">搜索</button>
+          <button class="btn btn-secondary btn-filter-reset" type="reset">重置</button>
+        </div>
+      </div>
+    </form>
+    <nav class="tab-bar" data-filter-tabs aria-label="渠道结算业务">
+      <a class="tab-item" href="finance-channel-settlement.html">平台对账</a>
+      <a class="tab-item active" aria-current="page" href="?view=cruise">邮轮订单结算</a>
+    </nav>
+    <section class="table-wrap list-surface-table list-table-with-pagination cruise-channel-table" aria-label="邮轮订单结算明细">
+      <table>
+        <thead><tr><th>订单／产品</th><th>团期</th><th>结算对象</th><th>返点前结算</th><th>返点扣减</th><th>公司到手</th><th>核价状态</th><th class="sticky-action">操作</th></tr></thead>
+        <tbody id="cruiseChannelRows"></tbody>
+      </table>
+    </section>
+    <div class="pagination list-surface-pagination list-pagination-attached" id="cruiseChannelCount" aria-live="polite"></div>
   </section>
 
   <div id="channelDrawer" class="modal-overlay drawer-overlay" aria-hidden="true">
@@ -1212,5 +1253,10 @@
       applyFilters();
     })();
   </script>
+  <script src="../../shared/cruise-inventory-model.js"></script>
+  <script src="../../shared/cruise-sales-rules.js"></script>
+  <script src="../../shared/cruise-order-mainflow.js"></script>
+  <script src="../../shared/cruise-order-services.js"></script>
+  <script src="../../shared/cruise-channel-settlement.js"></script>
 </body>
 </html>

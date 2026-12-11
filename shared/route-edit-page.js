@@ -210,7 +210,7 @@
   function openSubmitModal() {
     if (window.ProductContractConfig && !window.ProductContractConfig.validate()) { showToast("请核对合同模板选择及产品服务资料"); return; }
     var modal = $('.route-submit-modal');
-    function finish() { persistResourceTemplates(); if (modal) modal.classList.add('show'); formDirty = false; }
+    function finish() { persistResourceTemplates(); saveCruiseCustomerPolicy(); saveCruiseProduct(); if (modal) modal.classList.add('show'); formDirty = false; }
     if (isSupplierRoute) {
       var confirmed = document.getElementById('supplierCopyrightConfirmed');
       var owner = document.getElementById('imageOwner');
@@ -235,7 +235,15 @@
   function saveDraft() {
     formDirty = false;
     var savedTemplates = persistResourceTemplates();
+    saveCruiseCustomerPolicy();
+    saveCruiseProduct();
     showToast(savedTemplates.length ? '草稿已保存，资源模板草稿已记录' : '草稿已保存');
+  }
+
+  function saveCruiseProduct() {
+    if (currentKind !== 'cruise') return;
+    page.cruiseProductSource?.save();
+    page.cruiseReferenceSave?.();
   }
 
   function activateLineModuleAnchor(anchor) {
@@ -728,6 +736,7 @@
       if (spec.kind === 'train') configureTrainLineSections();
       if (spec.kind === 'free') configureFreeLineSections();
     }
+    configureCruiseCustomerPolicy(spec.kind);
     if (spec.combineFeeAndVisa) {
       var feeSection = document.getElementById('lineFeeSection');
       var visaSection = document.getElementById('lineVisaSection') || page.querySelector('[data-product-visa-panel]');
@@ -749,6 +758,90 @@
       }
       setSectionTitle(standaloneVisa, '签证与证件');
     }
+    if (spec.kind === 'cruise' && !isSupplierRoute) {
+      window.CaesarCruiseProductSource?.mount(page);
+      if (!selfProductPage) window.CaesarCruiseProductReference?.mountLegacy(page);
+    }
+  }
+
+  function cruisePolicyStorageKey() {
+    var productId = initialParams.get('productId') || initialParams.get('id') || initialParams.get('productName') || 'ideal';
+    return 'caissa.cruise.customer-policy.' + productId;
+  }
+
+  function configureCruiseCustomerPolicy(kind) {
+    var feeSection = page.querySelector('#lineFeeSection');
+    if (!feeSection || !selfProductPage) return;
+    var existing = page.querySelector('[data-cruise-customer-policy]');
+    if (existing) {
+      existing.hidden = kind !== 'cruise';
+      existing.fields.forEach(function (field) {
+        if (kind === 'cruise') existing.appendChild(field.node);
+        else field.marker.after(field.node);
+      });
+      return;
+    }
+    if (kind !== 'cruise') return;
+    var ladder = feeSection.querySelector('.route-line-form-stack [data-cancel-tier-table]')?.closest('.form-group');
+    if (!ladder) return;
+    var policy = document.createElement('div');
+    policy.className = 'route-field-grid';
+    policy.dataset.cruiseCustomerPolicy = '';
+    policy.innerHTML = [
+      '<div class="form-group"><label class="form-label" for="cruiseSalesDeadline">收客截止日</label><div class="refund-days-range"><span>开航前</span><input id="cruiseSalesDeadline" class="form-control" type="number" min="0" value="7"><span>天</span></div></div>',
+      '<div class="form-group"><label class="form-label" for="cruiseDocumentsDeadline">资料截止日</label><div class="refund-days-range"><span>开航前</span><input id="cruiseDocumentsDeadline" class="form-control" type="number" min="0" value="3"><span>天</span></div></div>'
+    ].join('');
+    policy.fields = [
+      feeSection.querySelector('#refundTemplate')?.closest('.form-group'),
+      ladder,
+      feeSection.querySelector('#refundRule')?.closest('.form-group')
+    ].filter(Boolean).map(function (node) {
+      var marker = document.createComment('产品退改规则原位置');
+      node.before(marker);
+      policy.appendChild(node);
+      return {node:node,marker:marker};
+    });
+    ladder.querySelector('label').textContent = '对客取消阶梯';
+    feeSection.querySelector('.route-section-titlebar').after(policy);
+    try {
+      var saved = JSON.parse(sessionStorage.getItem(cruisePolicyStorageKey()) || 'null');
+      if (!saved) return;
+      policy.querySelector('#cruiseSalesDeadline').value = saved.salesDeadline;
+      policy.querySelector('#cruiseDocumentsDeadline').value = saved.documentsDeadline;
+      var sampleRow = ladder.querySelector('[data-cancel-tier-row]').cloneNode(true);
+      var openRow = ladder.querySelector('[data-tier-open]').cloneNode(true);
+      ladder.querySelector('tbody').replaceChildren.apply(ladder.querySelector('tbody'), saved.tiers.map(function (tier) {
+        var row = (tier.open ? openRow : sampleRow).cloneNode(true);
+        row.querySelector('[data-tier-start]').value = tier.start;
+        var end = row.querySelector('[data-tier-end]');
+        if (end) end.value = tier.end;
+        row.querySelectorAll('select')[0].value = tier.basis;
+        row.querySelector('.refund-value-pair input').value = tier.value;
+        row.querySelectorAll('select')[1].value = tier.unit;
+        return row;
+      }));
+    } catch (error) { /* Keep the default product policy when a saved draft is unavailable. */ }
+  }
+
+  function saveCruiseCustomerPolicy() {
+    var policy = page.querySelector('[data-cruise-customer-policy]:not([hidden])');
+    if (!policy) return;
+    var draft = {
+      salesDeadline: policy.querySelector('#cruiseSalesDeadline').value,
+      documentsDeadline: policy.querySelector('#cruiseDocumentsDeadline').value,
+      tiers: Array.from(policy.querySelectorAll('[data-cancel-tier-row]')).map(function (row) {
+        return {
+          open: Boolean(row.dataset.tierOpen),
+          start: row.querySelector('[data-tier-start]').value,
+          end: row.querySelector('[data-tier-end]')?.value,
+          basis: row.querySelectorAll('select')[0].value,
+          value: row.querySelector('.refund-value-pair input').value,
+          unit: row.querySelectorAll('select')[1].value
+        };
+      })
+    };
+    try { sessionStorage.setItem(cruisePolicyStorageKey(), JSON.stringify(draft)); }
+    catch (error) { /* Keep editing available if browser storage is unavailable. */ }
   }
 
   function configureCruiseLineSections() {
@@ -762,6 +855,8 @@
           '<div class="form-group"><label class="form-label" for="planName">售卖航线名称 <span class="req">*</span></label><input id="planName" class="form-control" type="text" value="地中海经典航线"></div>',
           '<div class="form-group"><label class="form-label" for="supplierLineName">船方航线名称</label><input id="supplierLineName" class="form-control" type="text" value="西地中海经典航线"></div>',
           '<div class="form-group"><label class="form-label" for="sailingDays">航行天数 <span class="req">*</span></label><input id="sailingDays" class="form-control" type="number" value="8"></div>',
+          '<div class="form-group"><label class="form-label" for="durationDays">行程天数</label><input id="durationDays" class="form-control" type="number" min="1" value="8"></div>',
+          '<div class="form-group"><label class="form-label" for="durationNights">晚数</label><input id="durationNights" class="form-control" type="number" min="0" value="7"></div>',
           '<div class="form-group"><label class="form-label" for="lineCruiseLineCode">航线编号</label><input id="lineCruiseLineCode" class="form-control" type="text" value="CR-WMED-BCN-8D"></div>',
           '<div class="form-group"><label class="form-label" for="lineShipName">船只/船号档案 <span class="req">*</span></label><select id="lineShipName" class="form-control" data-resource-ref><option selected>地中海荣耀号 MSC-GLORY</option><option>海洋绿洲号 OASIS</option><option>歌诗达威尼斯号 COSTA-VENICE</option></select></div>',
           '<div class="form-group"><label class="form-label" for="lineHomePort">母港 <span class="req">*</span></label><input id="lineHomePort" class="form-control" type="text" value="巴塞罗那"></div>',
@@ -774,7 +869,7 @@
     }
     if (itinerarySection) {
       itinerarySection.innerHTML = [
-        '<div class="route-section-titlebar"><h2 class="route-section-title">航程与登离船</h2><button class="btn route-ai-button" type="button" data-ai-fill="#itineraryDraft">识别并填充</button></div>',
+        '<div class="route-section-titlebar"><h2 class="route-section-title">航程与登离船</h2></div>',
         '<div class="form-group route-itinerary-draft"><label class="form-label" for="itineraryDraft">航程辅助大纲 / 设计初稿</label><textarea id="itineraryDraft" class="form-control" rows="4">D1 巴塞罗那登船，办理登船手续并熟悉船上设施。\nD2 马赛靠港，安排普罗旺斯岸上观光。\nD3 热那亚靠港，安排老城与港区游览。</textarea></div>',
         '<div class="route-field-grid three">',
         '<div class="form-group"><label class="form-label" for="shoreIncluded">岸上游口径 <span class="req">*</span></label><select id="shoreIncluded" class="form-control"><option selected>包含精选岸上游</option><option>部分港口包含</option><option>岸上游自费</option></select></div>',

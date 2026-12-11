@@ -9,6 +9,14 @@
   }
   const menu = [
     { title: "工作台", icon: "chart", href: "dashboard.html" },
+    { title: "资源管理", icon: "map", children: [
+      { title: "邮轮资源", children: [
+        { title: "船公司", href: "resource/resource-cruise-companies.html" },
+        { title: "船只档案", href: "resource/resource-cruise-ships.html" },
+        { title: "邮轮模板", href: "resource/resource-cruise-routes.html" },
+        { title: "港口", href: "resource/resource-cruise-ports.html" },
+      ] },
+    ] },
     { title: "供应商管理", icon: "handshake", children: [
       { title: "供应商档案", href: "suppliers.html" },
       { title: "合作申请", href: "supplier-requests.html" },
@@ -1155,7 +1163,7 @@
 
   function navigateTo(href) {
     const target = resolveNavigationTarget(href);
-    if (target.protocol === "file:" || document.documentElement.dataset.fullPageNavigation === "true" || target.pathname.endsWith("/approval-template-edit.html")) {
+    if (target.protocol === "file:" || document.documentElement.dataset.fullPageNavigation === "true" || target.pathname.endsWith("/approval-template-edit.html") || target.pathname.includes("/admin/resource/resource-cruise-")) {
       window.location.href = target.href;
       return;
     }
