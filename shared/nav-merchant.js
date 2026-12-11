@@ -196,15 +196,15 @@
         { title: "票务导入", href: "tour/air-import.html" },
         { title: "退改处理", href: "tour/air-changes.html" },
         { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
-        { title: "包机项目", href: "tour/air-charters.html" },
+        { title: "包机项目", href: "tour/air-charters.html", hidden: true },
         {
           title: "航服财务",
           children: [
             { title: "收付款", href: "finance/air-funds.html" },
             { title: "业务结算", tabTitle: "航服结算", href: "finance/air-settlement.html" },
             { title: "对账管理", href: "finance/air-reconciliation.html" },
-            { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
-            { title: "核算准备", href: "finance/finance-nc.html?business=airclose" },
+            { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose", hidden: true },
+            { title: "核算准备", href: "finance/finance-nc.html?business=airclose", hidden: true },
           ],
         },
       ],
@@ -1267,6 +1267,7 @@
 
     rememberRenderedSecondaryOpenKeys();
     items.forEach((item) => {
+      if (item.hidden) return;
       const openByDefault = !hasActiveInRoot && !openedDefault && Boolean(item.children);
       if (openByDefault) openedDefault = true;
       secondaryNav.appendChild(item.children ? createSecondaryParent(item, activeHref, 0, openByDefault, rootIndex, [item.title]) : createSecondaryLink(item, activeHref, 0));
@@ -1364,8 +1365,7 @@
 
   function isHiddenMenuRoute(href) {
     const active = resolveActiveFromMenu(fullMenu, fileFromUrl(new URL(href, merchantBaseUrl)));
-    const root = active && (active.ancestors[0] || active.item);
-    return Boolean(root && root.hidden);
+    return Boolean(active && (active.item.hidden || active.ancestors.some((item) => item.hidden)));
   }
 
   function createPageTabs(active, file) {
@@ -1591,6 +1591,7 @@
     sub.className = "nav-sub";
 
     item.children.forEach((child) => {
+      if (child.hidden) return;
       const childPath = (path || [item.title]).concat(child.title);
       sub.appendChild(child.children ? createSecondaryParent(child, activeFile, (depth || 0) + 1, false, rootIndex, childPath) : createSecondaryLink(child, activeFile, (depth || 0) + 1));
     });
