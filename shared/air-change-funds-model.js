@@ -3,7 +3,7 @@
 'use strict';
 const copy=F.copy,sum=F.sum,round=F.round;
 function change(b,id){const c=b.changes.find(c=>c.id===id);if(!c)throw Error('未找到原退改单');return c;}
-function ready(c){if(!c.approved||!c.effective)throw Error('退改业务结果生效后办理款项');}
+function ready(c){if(c.repricing)throw Error('票前调价随原订单收付');if(!c.approved||!c.effective)throw Error('退改业务结果生效后办理款项');}
 function originalReceipts(f,c){return f.receipts.filter(r=>r.company===c.company&&r.currency===c.currency&&f.claims.some(x=>x.receipt===r.id&&x.state==='已确认'&&x.lines.some(l=>l.orderId===c.orderId))).map(r=>({...r,available:F.refundAvailable(f,r,c.orderId)}));}
 function originalPayments(f,c){return f.requests.filter(r=>r.company===c.company&&r.currency===c.currency&&F.executed(r)>0&&f.sources.some(s=>s.id===r.source&&s.orderId===c.orderId&&!s.platform)).map(r=>({...r,available:Math.max(0,round(F.executed(r)-sum((r.returns||[]).map(x=>x.amount))-F.changePending(f,'银行退回',r.id)))}));}
 function entries(f,c,side){
@@ -17,7 +17,7 @@ function entries(f,c,side){
 function view(f,b,id){
  const c=change(b,id),o=b.orders.find(o=>o.id===c.orderId)||f.orders.find(o=>o.id===c.orderId);if(!o)throw Error('原订单不存在');
  const receipts=originalReceipts(f,c),payments=originalPayments(f,c),debits=f.movements.filter(m=>m.kind==='扣款'&&m.orderId===o.id&&m.company===c.company&&m.currency===c.currency).map(m=>({...m,available:Math.max(0,round(m.amount-sum(f.movements.filter(x=>x.original===m.id).map(x=>x.amount))-F.changePending(f,'平台退回余额',m.id)))}));
- const sides={};for(const side of ['customer','supplier']){const delta=Number(c[side==='customer'?'saleDelta':'costDelta']),rows=entries(f,c,side),legacy=c[side].ledgerManaged?Math.abs(c[side].legacySettled||0):c[side].state==='成功'?Math.abs(c[side].amount??delta):0,done=sum(rows.map(x=>x.done)),held=sum(rows.map(x=>x.held));sides[side]={delta,rows,done:round(done+legacy),held:round(held+legacy),remaining:Math.max(0,round(Math.abs(delta)-held-legacy)),legacy};}
+ const sides={};for(const side of ['customer','supplier']){const delta=Number(c[side==='customer'?'saleDelta':'costDelta']),rows=entries(f,c,side),legacy=c[side].ledgerManaged?Math.abs(c[side].legacySettled||0):c[side].state==='成功'?Math.abs(c[side].amount??delta):0,done=sum(rows.map(x=>x.done)),held=sum(rows.map(x=>x.held));sides[side]={delta,rows,done:round(done+legacy),held:round(held+legacy),remaining:c.repricing?0:Math.max(0,round(Math.abs(delta)-held-legacy)),legacy};}
  return {change:c,order:o,receipts,payments,debits,...sides};
 }
 function checkAmount(f,b,id,side,value){const v=view(f,b,id),n=F.amount(value);ready(v.change);if(!v.change[side].ledgerManaged&&v.change[side].state==='结果待查')throw Error('历史结果待查，请先查询原请求');if(n>v[side].remaining)throw Error('本次金额超过退改剩余或已有在途占用');return {v,n};}
@@ -69,7 +69,7 @@ function action(f,b,id,side,d,role='superadmin'){
 }
 function topup(f,platformId,d,role='superadmin'){
  const a=F.get(f,'platforms',platformId);F.access(a,role,['ticket','finance']);if(!a.approved||a.state!=='正常')throw Error('平台账户尚未核准或已停用');
- if(f.requests.some(r=>['审批中','待执行','执行失败','结果待查'].includes(r.state)&&f.sources.some(s=>s.id===r.source&&s.platform===a.id)))throw Error('平台已有在途充值，请先核对原申请');
+ if(f.requests.some(r=>F.paying(r)&&f.sources.some(s=>s.id===r.source&&s.platform===a.id)))throw Error('平台已有在途充值，请先核对原申请');
  const draft=copy(f),n=F.amount(d.amount),s={id:F.id('TOPUP'),company:a.company,currency:a.currency,type:'航司平台',supplier:a.supplier,terms:'预充值',agreement:a.name,node:'本次充值',total:n,paid:0,account:a.name,approved:true,checked:true,platform:a.id,invoice:'充值资金凭据',invoiceRequired:false,date:d.date||F.today(),history:[]};draft.sources.push(s);const r=F.request(draft,{source:s.id,amount:n,date:s.date,basis:d.basis||'平台本次充值（演示）'},role);Object.assign(f,draft);return r;
 }
 function examples(f,b){

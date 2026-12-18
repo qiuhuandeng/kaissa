@@ -31,3 +31,20 @@ test('重复导入按原订单状态进入编辑或详情，保留原单及金�
 test('三种默认订座资料均可导出多人多段航司名单',()=>{
  const C=require('../shared/air-close-model.js');for(const kind of ['pnr','image','screen']){const data=M.seed(),r=T.draft(data,T.parse(T.sample),values,kind);assert.deepEqual(r.order.people.flatMap(p=>M.docGaps(p,r.order)),[]);const groups=M.templateGroups(r.order,'中国国际航空','2026.2',C.seed());assert.equal(groups.flatMap(g=>g.rows).length,4);assert.ok(r.order.people.every(p=>p.docNo.startsWith('DEMO')));}
 });
+test('同一订座不同资料乱序和大小写仍找到原单，不按编号合并其他乘客或航班',()=>{
+ const data=M.seed(),s=T.parse(T.sample),o=T.draft(data,s,values,'pnr').order;
+ const changed=M.copy(s);changed.people.reverse();changed.legs.reverse();
+ changed.pnr=' qwerty ';changed.people[0].docNo=' demopnr02 ';changed.legs[0].flight='ca1334';
+ const old=T.draft(data,changed,{...values,cost:1},'screen');
+ assert.equal(old.existing,true);assert.equal(old.order.id,o.id);assert.equal(o.cost,values.cost);
+ changed.people[0].docNo='OTHER';assert.equal(T.draft(data,changed,values,'image').existing,false);
+ changed.legs[1].flight='CA1001';assert.equal(T.draft(data,changed,values,'image').existing,false);
+});
+test('旧预核记录查成本时排除回票凭据，原记录只读',()=>{
+ const ticket='9991234567801',record={meta:{currency:'CNY'},rows:[{ticket,amount:1380}]};
+ const data={orders:[],transactions:[{mode:'票号回填',row:{ticket,cost:300,currency:'CNY'}}]};
+ assert.equal(T.statementRecord(data,record).rows[0].result,'待匹配');
+ data.transactions.push({mode:'日报',row:{ticket,cost:1380,currency:'CNY'}});
+ assert.equal(T.statementRecord(data,record).rows[0].result,'金额一致');
+ assert.equal(record.rows[0].result,undefined);
+});

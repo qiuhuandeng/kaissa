@@ -6522,7 +6522,7 @@
             batchTrafficBindingPill.textContent = airSeatPrefill ? '已选择' : '已绑定';
             batchTrafficBindingPill.className = 'tag tag-green';
           }
-          if (batchTrafficBindHint) batchTrafficBindHint.textContent = airSeatPrefill ? '每期公共余位至少 ' + option.qty + ' 席' : option.label + '；保存后占用' + qty + unit + '可分配库存';
+          if (batchTrafficBindHint) batchTrafficBindHint.textContent = airSeatPrefill ? (airSeatPrefill.department || '公共余位') + ' · 每期可用至少 ' + option.qty + ' 席，建团后另行认领' : option.label + '；保存后占用' + qty + unit + '可分配库存';
         }
       }
 
@@ -6571,7 +6571,10 @@
 
       function batchScheduleCode(date, index) {
         var prefix = batchSelectedProduct ? batchSelectedProduct.dataset.productCode : 'KS';
-        return prefix + date.replace(/-/g, '') + String(index + 1).padStart(3, '0');
+        var start = prefix + date.replace(/-/g, ''), sequence = index + 1;
+        var existing = airSeatPrefill?.existingGroups || [];
+        while (existing.includes(start + String(sequence).padStart(3, '0'))) sequence++;
+        return start + String(sequence).padStart(3, '0');
       }
 
       function renderBatchPreview() {
@@ -6810,6 +6813,10 @@
         var result = document.getElementById('batchCreateResult');
         var count = document.querySelectorAll('#batchPreviewRows tr').length;
         if (batchCreated) return;
+        if (airSeatPrefill?.requestProduct && airSeatPrefill.requestProduct !== batchSelectedProduct.dataset.productCode) {
+          window.caesarUI.toast('机位来自 ' + airSeatPrefill.product + '，请使用原申请线路建团', { type: 'warning' });
+          return;
+        }
         if (batchSelectedProduct.dataset.batchType === '邮轮航次' && !window.CaesarCruiseBatch.datesValid(Array.from(document.querySelectorAll('#batchPreviewRows tr')),cruiseBatchDates)) { window.caesarUI.toast('请核对船方航次和各团期的出发、结束日期', {type:'warning'}); return; }
         if (count === 0) {
           if (window.caesarUI && window.caesarUI.toast) window.caesarUI.toast('请至少保留一个要创建的出发日期', { type: 'warning' });

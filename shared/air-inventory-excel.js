@@ -1,8 +1,8 @@
 /* 本地 XLSX / CSV 读写，仅解析本原型采购模板；不执行公式与外部链接。 */
 (function(root){
   'use strict';
-  const headers=['采购类型','供应商','采购协议','去程航班','回程航班','出发日期','回程日期','采购数量','采购单价','舱位','币种','加价','退位截止日','供应确认依据','包机航次','加价方式'];
-  const fields=['type','supplier','agreement','out','back','date','returnDate','qty','price','cabin','currency','markup','cutoff','evidence','charter','markupType'];
+  const headers=['采购类型','供应商','采购协议','去程航班','回程航班','出发日期','回程日期','采购数量','采购单价','舱位','币种','加价','退位截止日','供应确认依据','包机航次','加价方式','需求部门','确认人','内部确认依据'];
+  const fields=['type','supplier','agreement','out','back','date','returnDate','qty','price','cabin','currency','markup','cutoff','evidence','charter','markupType','requestDepartment','requestOwner','internalBasis'];
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
   function col(n){let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
   function csvParse(text){const rows=[];let row=[],value='',quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(quoted&&text[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){row.push(value);value='';}else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(value);rows.push(row);row=[];value='';}else value+=c;}if(value||row.length){row.push(value);rows.push(row);}return rows;}
@@ -24,7 +24,7 @@
     }else throw Error('请使用 .xlsx 或 UTF-8 CSV 文件；旧版 .xls 请先另存为 .xlsx');
     if(grid.length<2)throw Error('文件没有采购数据');if(grid.length>501)throw Error('每次最多导入500行');
     const names=grid[0].map(s=>String(s||'').trim());
-    const required=headers.filter(h=>!['包机航次','回程航班','回程日期','加价方式'].includes(h));
+    const required=headers.filter(h=>!['包机航次','回程航班','回程日期','加价方式','需求部门','确认人','内部确认依据'].includes(h));
     const missing=required.filter(h=>!names.includes(h));if(missing.length)throw Error('模板缺少列：'+missing.join('、'));
     return grid.slice(1).map((cells,index)=>{const r={sourceRow:index+2};fields.forEach((f,i)=>{let v=String(cells[names.indexOf(headers[i])]??'').trim();if(['date','returnDate','cutoff'].includes(f)&&/^\d{5}(\.0+)?$/.test(v)){v=new Date(Date.UTC(1899,11,30)+Number(v)*86400000).toISOString().slice(0,10);}r[f]=v;});return r;}).filter(r=>fields.some(f=>r[f]!==''&&f!=='markupType')).map(r=>({...r,markupType:r.markupType||'固定金额'}));
   }

@@ -28,11 +28,13 @@ const { chromium } = require(process.env.CAESAR_PLAYWRIGHT_PATH || '/tmp/wechat-
 
     await page.locator('[data-rec-open="DZ20260926003"]').click();
     await page.locator('.rec-related a').filter({ hasText: '付款申请' }).click();
-    await page.waitForTimeout(500);
-    assert.equal(await page.locator('[data-supplier-payment-application]').isVisible(), true);
-    assert.equal(await page.locator('[data-settlement-work-tab="reconciliation"]').count(), 0);
-    assert.equal(page.url().includes('fulfillment-payment-apply.html'), true);
-    console.log('PASS 对账详情付款入口进入独立付款申请页，不返回团期结算对账页签');
+    await page.waitForURL(url => url.pathname.endsWith('/fulfillment-cost.html') && url.searchParams.get('view') === 'payment');
+    await page.locator('#paymentApplyPanel:visible').waitFor();
+    assert.equal(await page.locator('.nav-item.active').innerText(), '付款申请');
+    assert.equal(await page.locator('[data-settlement-work-tab="reconciliation"]').isVisible(), false);
+    assert.match(await page.locator('#paymentApplyPanel').innerText(), /DZ20260926003/);
+    assert.equal(new URL(page.url()).searchParams.get('revision'), '1');
+    console.log('PASS 履约供应商对账进入付款申请，保留原对账单和版本');
 
     assert.deepEqual(errors, []);
     console.log('完成3组独立菜单及承接检查，脚本异常0');

@@ -16,7 +16,7 @@ test('重复批次可反查原结算但没有新增候选',()=>{const x=setup();
 test('导入退改匹配原票后不作为负金额新结算、原出票候选受阻',()=>{const x=setup();const next=A.applyImport([row({type:'退票',ticket:'9998887000003',original:row().ticket})],x.data);const v=P.review(x.data,x.db,next.id);assert.equal(v.exceptions[0].state,'退改待办理');assert.equal(v.candidates.length,0);assert.throws(()=>choose(x),/不可核单/);});
 test('原票待匹配可纠错重试，旧批未应用记录保留',()=>{const x=setup(),wrong=row({type:'退票',ticket:'9998887000004',original:'9999999999999'}),b=A.applyImport([wrong],x.data);assert.equal(P.review(x.data,x.db,b.id).exceptions[0].state,'原票待匹配');const next=A.applyImport([{...wrong,original:row().ticket}],x.data);assert.equal(P.review(x.data,x.db,next.id).exceptions[0].state,'退改待办理');assert.equal(b.results[0].state,'未应用');});
 test('更正仅记交易，新旧批均不能将更正自动作为报价',()=>{const x=setup(),next=A.applyImport([row({cost:'1600',correct:true,changeReason:'航司更正'})],x.data);assert.equal(P.review(x.data,x.db,next.id).exceptions[0].state,'更正待核对');assert.equal(x.data.orders.find(o=>o.id===x.oid).cost,1500);assert.throws(()=>choose(x),/不可核单/);});
-test('外部同团逐单，内部仅同公司客户币种同团合并',()=>{const x=setup([row(),row({ticket:'9998887000002',name:'李四',docNo:'E20000000',sourceRow:3})]),ids=x.batch.results.map(r=>r.order);assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);ids.forEach(id=>x.data.orders.find(o=>o.id===id).group='G001');assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);ids.forEach(id=>x.data.orders.find(o=>o.id===id).customerType='内部');assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,1);x.data.orders.find(o=>o.id===ids[1]).customer='另一内部客户';assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);});
+test('外部散票即使填了同一团号仍逐单，内部仅同公司客户币种同团合并',()=>{const x=setup([row(),row({ticket:'9998887000002',name:'李四',docNo:'E20000000',sourceRow:3})]),ids=x.batch.results.map(r=>r.order);assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);ids.forEach(id=>x.data.orders.find(o=>o.id===id).group='G001');assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);ids.forEach(id=>x.data.orders.find(o=>o.id===id).customerType='内部');assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,1);x.data.orders.find(o=>o.id===ids[1]).customer='另一内部客户';assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,2);});
 test('选中范围外订单、其他公司及非票务角色不能预填',()=>{const x=setup();for(const role of ['sales','operator','other','finance'])assert.throws(()=>P.review(x.data,x.db,x.id,role),/票务/);assert.throws(()=>P.prepare(x.data,x.db,x.id,['HF20261017007']),/不可核单/);x.batch.company='其他公司';assert.throws(()=>choose(x),/不存在|范围/);});
 test('空选择、无效批次明确报错，不退化成全量选单',()=>{const x=setup();assert.throws(()=>P.prepare(x.data,x.db,x.id,[]),/选择/);assert.throws(()=>P.review(x.data,x.db,'missing'),/不存在/);});
 test('预览后报价变化要求重新选择、失败不部分写入',()=>{const x=setup(),v=P.review(x.data,x.db,x.id),expected={[x.oid]:v.candidates[0].signature};x.data.orders.find(o=>o.id===x.oid).sale=2000;const before=JSON.stringify(x.db);assert.throws(()=>P.prepare(x.data,x.db,x.id,[x.oid],'ticket',expected),/变化/);assert.equal(JSON.stringify(x.db),before);});
@@ -26,3 +26,18 @@ test('票号冲突、供票变更未办结及非法金额均阻止核单',()=>{f
 test('退改更正未确认与原票未匹配分别提示',()=>{const x=setup(),r=row({type:'退票',ticket:'9998887000003',original:row().ticket});A.applyImport([r],x.data);const b=A.applyImport([{...r,cost:'1400'}],x.data);const v=P.review(x.data,x.db,b.id);assert.equal(v.exceptions[0].state,'更正待确认');assert.equal(v.exceptions[0].retry,true);});
 test('固定时钟和相同随机数下连续批量建单仍各有独立编号',()=>{const now=Date.now,random=Math.random;try{Date.now=()=>1792232000000;Math.random=()=>0;const ids=Array.from({length:500},()=>B.id('HFJS'));assert.equal(new Set(ids).size,500);assert.ok(ids.every(x=>/^HFJS\d+$/.test(x)));}finally{Date.now=now;Math.random=random;}});
 test('原批次保留失败行且可反查后续已应用批次，不再引导重复纠错',()=>{const x=setup(),r=row({type:'退票',ticket:'9998887000004',original:'9999999999999'}),old=A.applyImport([r],x.data),next=A.applyImport([{...r,original:row().ticket}],x.data);const item=P.review(x.data,x.db,old.id).exceptions[0];assert.equal(item.state,'后续批次已处理');assert.equal(item.laterBatch,next.id);assert.equal(item.retry,undefined);assert.equal(old.results[0].state,'未应用');});
+test('外部团队日报复用客户和委托团的原稿，未列入的同团单须补核后才算已入结算',()=>{
+ const x=setup([row(),row({ticket:'9998887000002',name:'李四',docNo:'E20000000',sourceRow:3})]);
+ const ids=x.batch.results.map(r=>r.order);
+ for(const id of ids)Object.assign(x.data.orders.find(o=>o.id===id),{type:'团队票',customerType:'同行',externalGroup:'委托-01'});
+ assert.equal(P.prepare(x.data,x.db,x.id,ids).settlements.length,1);
+ const {db,settlements:[original]}=choose(x);
+ const candidate=()=>P.review(x.data,db,x.id).candidates.find(c=>c.orderId===ids[1]);
+ assert.equal(candidate().settlements[0].id,original.id);assert.equal(candidate().state,'同团待核');
+ assert.throws(()=>P.prepare(x.data,db,x.id,[ids[1]]),/不可核单/);
+ const L=require('../shared/air-settlement-ledger');
+ L.sync(db,x.data);assert.equal(B.beginSettlement(db,[ids[1]]),original);
+ assert.ok(B.issues(db,original).some(s=>s.includes('遗漏订单')));
+ B.refreshSettlement(db,original,'ticket');
+ assert.equal(candidate().state,'已入结算');assert.equal(original.lines.length,2);
+});

@@ -44,6 +44,8 @@
       mode: profile ? (index === 0 && allowed.includes('游客自办') ? '游客自办' : '随团代办') : '',
       visaStatus: '', fee: 0, taskPending: '', sourceReady: !!(sourcePerson && sourcePerson.ready)
     };
+    const supplied=config.airTeamSource?.people[index];
+    if(supplied)Object.assign(p,{id:supplied.id,docNo:supplied.docNo,docType:supplied.docType,englishName:supplied.english,birthday:supplied.birth,expiresAt:supplied.expiry,nationality:supplied.nationality});
     if (project) return p;
     if (minor && value(/健康表/) === '已上传') p.materials.healthForm = { name: '原健康表', status: '待审核' };
     if (profile) {
@@ -151,7 +153,7 @@
     }
     let base = field('证件类型','docType','text',['身份证','护照','港澳通行证','台湾通行证','其他证件']) + field('证件号码','docNo') + field('联系电话','phone','tel') + field('出生日期','birthday','date');
     let doc = field('英文姓名','englishName') + field('国籍','nationality') + field('签发地','issuedAt') + field('有效期至','expiresAt','date');
-    form.innerHTML = section('基本资料', (window.AirOrders&&passport?'<button type="button" class="btn btn-secondary" data-ot-ocr="open">护照识别演示</button><div id="otOcrPreview"></div>':'') + grid(base) + (draft.hasSavedDoc && !draft.docNo ? '<p class="ot-muted">已留存证件：' + esc(draft.savedIdentity) + '；未填写新号码时保留原资料。</p>' : '') + '<div id="otPassportFields"' + (draft.docType === '护照' ? '' : ' hidden') + '>' + grid(doc) + '</div>') +
+    form.innerHTML = section('基本资料', (window.AirOrders&&(passport||config.airTeamSource&&draft.docType==='护照')?'<button type="button" class="btn btn-secondary" data-ot-ocr="open">护照识别演示</button><div id="otOcrPreview"></div>':'') + grid(base) + (draft.hasSavedDoc && !draft.docNo ? '<p class="ot-muted">已留存证件：' + esc(draft.savedIdentity) + '；未填写新号码时保留原资料。</p>' : '') + '<div id="otPassportFields"' + (draft.docType === '护照' ? '' : ' hidden') + '>' + grid(doc) + '</div>') +
       (minor ? section('监护人与学员', grid(field('监护人姓名','guardian') + field('监护人电话','guardianPhone','tel') + field('学校','school') + field('年级','grade'))) : '') +
       (profile ? fold('签证与材料', visaContent()) : materialItems(draft).length ? fold('材料', '<div id="otMaterialContent">' + materialContent() + '</div>') : '') +
       fold(config.productType === '单项服务' ? '交付资料' : '出行需求', grid(config.productType === '单项服务' ? field('资料回寄地址','address') + field('交付备注','preference') : field('紧急联系人','emergencyName') + field('紧急联系电话','emergencyPhone','tel') + field('房型偏好','room') + field('同住人','roommate') + field('餐食及其他需求','preference') + field('健康及照顾需求','health') + (config.productType === '专列' ? field('上下车站','boarding') + field('铺位偏好','trafficPreference') : '')) + (draft.resource ? '<p class="ot-muted">当前资源安排：' + esc(draft.resource) + '</p>' : ''));

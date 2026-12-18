@@ -1,0 +1,205 @@
+// 从仓库根目录运行，可选参数为本机预览地址。
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'playwright');
+const base=new URL('merchant/',process.argv[2]||pathToFileURL(process.cwd()+path.sep));
+async function run(browser){
+ const p=await browser.newPage({timezoneId:'Asia/Shanghai',viewport:{width:1440,height:950}});
+ p.setDefaultTimeout(3200);
+ const errors=[];
+ p.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
+ let t=Date.parse('2026-12-15T10:00:00+08:00');
+ const tick=async(ms=60000)=>p.clock.setFixedTime(new Date(t+=ms));
+ await tick();
+ const go=async dest=>{await p.goto(new URL(dest,base).href);assert.deepEqual(errors,[]);};
+ const list='tour/air-orders.html',edit='tour/air-order-edit.html?type=bsp';
+ const detail=(o,tab='订单资料')=>go('tour/air-order-detail.html?id='+o.id+'&tab='+encodeURIComponent(tab));
+ const field=k=>p.locator('#ao-edit-form [data-field="'+k+'"]');
+ const tab=k=>p.locator('.tab-bar [data-id="'+k+'"]').click();
+ const action=(a,id='')=>p.locator('[data-ao="'+a+'"]'+(id?'[data-id="'+id+'"]':'')).click();
+ const af=a=>p.locator('#af-drawer [data-af="'+a+'"]').click();
+ const ab=a=>p.locator('#ab-drawer [data-ab="'+a+'"]').click();
+ const txt=()=>p.locator('#air-orders-app').innerText();
+ const shot=async name=>{
+   if(process.env.AIR_EVIDENCE){await p.waitForTimeout(180);await p.screenshot({path:path.join(process.env.AIR_EVIDENCE,name+'.png')});}
+ };
+ const select=async q=>{
+   await p.fill('#ao-q',q);await action('search');
+   return p.locator('#ao-order-rows [data-select]').evaluateAll(ls=>ls.map(x=>x.dataset.select));
+ };
+ const save=async(submit=true)=>{
+   await tick();await action(submit?'submit-edit':'save-draft');
+   await p.waitForURL(/air-order-detail.html/);await p.waitForSelector('.ao-summary');
+   return p.evaluate(()=>AirOrders.load().orders.find(x=>x.id===new URL(location.href).searchParams.get('id')));
+ };
+ const confirm=async o=>{
+   await go(list);assert.deepEqual(await select(o.businessNo),[o.id]);
+   await action('confirm-review',o.id);
+   await p.fill('#ao-layer [data-field=quoteProof]','报价接受记录 '+o.id);
+   await action('confirm-order',o.id);
+   assert.equal(await p.locator('[data-ao=issue]').count(),1);
+   await action('detail',o.id);await p.waitForSelector('.ao-track');
+   assert.match(await txt(),/报价接受记录/);
+ };
+ const create=async(total,personal=false,agent=false,buyer='北京环球票务')=>{
+   await go(edit);
+   if(!personal)await field('customerType').selectOption('同行');
+   await field('customer').selectOption(personal?'+personal':buyer);
+   await tab('行程与机位');
+   if(agent)await field('source').selectOption('第三方票代');
+   await field('carrier').selectOption('中国国际航空');
+   await field('supplier').selectOption(agent?'北京环球票务':'中国国际航空');
+   await field('legs.0.flight').fill('CA1501');
+   await field('legs.0.from').selectOption('PEK');await field('legs.0.to').selectOption('SHA');
+   await field('legs.0.date').fill('2026-12-28');
+   await tab('乘客');await action('entry-person-new');
+   const pc=k=>p.locator('#ao-entry-person-form [data-field="'+k+'"]');
+   await pc('name').fill('乘客'+total);await pc('docType').selectOption('身份证');await pc('docNo').fill('110101198805200011');
+   await action('entry-person-save');await tab('价格与结算');
+   await field('account').selectOption(agent?'工商银行 6688':'BSP结算账户');
+   for(const [k,v] of Object.entries({fare:750,tax:50,cost:800,sale:total-50,service:50,priceBasis:'供票报价',costBasis:'询价记录'}))await field(k).fill(String(v));
+   assert.match(await p.innerText('#ar-before'),/票前应到/);
+   const o=await save();assert.equal(o.group,'');assert.equal(o.state,'待确认');
+   await confirm(o);return o;
+ };
+ try{
+   await go(list);
+   for(const q of ['CA1017001','ab12cd','9991234567890','999-1234567890'])assert.deepEqual(await select(q),['HF20261017003']);
+   assert.ok((await select('KS20260704001')).includes('HF20261017001'));
+   await action('reset-filter');
+   for(const width of [1440,1024,768]){
+     await p.setViewportSize({width,height:940});
+     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+     assert.equal(await p.locator('.ao-orders-table th:last-child').evaluate(el=>getComputedStyle(el).position),'sticky');
+   }
+   await p.setViewportSize({width:1440,height:950});
+   console.log('PASS 航司订单号、订座编码、含连字符票号和来源销售单，1440 / 1024 / 768 横向滚动限表内');
+   const a=await create(2000),b=await create(3000,false,true);
+   assert.equal(b.source,'第三方票代');
+   await tab('收付款');await action('collect-order');
+   assert.ok(await p.locator('[data-request-selected="'+a.id+'"]').isVisible());
+   assert.ok(await p.locator('[data-request-selected="'+b.id+'"]').isChecked());
+   await go(list);assert.deepEqual(await select('乘客2000'),[a.id]);
+   await select('北京环球票务');await shot('orders');
+   for(const x of [a,b])await p.check('[data-select="'+x.id+'"]');
+   await action('funds-collect');await p.selectOption('#af-drawer [name=collectionMethod]','二维码');
+   assert.match(await p.innerText('#af-request-total'),/5,000/);
+   await af('collection-submit');await p.locator('#af-drawer a[href*="collection="]').last().click();
+   await p.waitForURL(/air-funds.html/);await af('pay-result');
+   const allocated=x=>p.locator('[data-allocate="'+x.id+'"]');
+   await allocated(a).fill('0');await allocated(b).fill('0');await af('save-pay');
+   assert.ok(await allocated(a).isVisible());await allocated(a).fill('2000');assert.equal(await p.inputValue('#af-drawer [name=amount]'),'2000');
+   await af('save-pay');await shot('receipt');
+   const origin=x=>p.locator('#af-drawer [data-original-order="'+x.id+'"]');
+   const receipt=p.url();await origin(a).click();await p.waitForSelector('.ar-check');
+   assert.match(await txt(),/可出票/);await shot('ready');await action('issue');
+   assert.match(await p.innerText('#ao-layer'),/已分配实收/);
+   await p.goto(receipt);await origin(b).click();await p.waitForSelector('.ar-check');
+   assert.match(await txt(),/现结收款尚未满足/);assert.equal(await p.locator('[data-ao=issue]').count(),0);
+   console.log('PASS 同行代购及票代出票，二维码合收 5000，实收 2000，原单仅第一单可出票');
+   await go(edit);await field('customerType').selectOption('内部');
+   assert.equal(await field('group').count(),0);await shot('internal');
+   const store=await save();assert.equal(store.sourceOrder,'MD-SK-001');assert.equal(store.group,'');
+   await confirm(store);await tab('名单出票');assert.match(await txt(),/内部通行号待核/);
+   await tab('订单资料');await action('verify-pass');await action('save-pass');
+   await tab('名单出票');assert.match(await txt(),/可出票/);
+   await go(edit);await field('customerType').selectOption('内部');await field('sourceOrder').selectOption('HJ-SK-002');
+   await action('confirm-ok');const call=await save();assert.equal(call.passNo,'TX-SK-002');
+   await confirm(call);await tab('名单出票');assert.match(await txt(),/可出票/);
+   console.log('PASS 无团门店委托缺通行号待核，补核后可出，呼叫中心按内部约定办理');
+   const guest=await create(1200,true);assert.equal(guest.personal,true);
+   await tab('收付款');await action('collect-order');await af('collection-submit');
+   const reprice=async(delta,cost)=>{
+     await tick();await detail(guest);await action('reprice');
+     await p.fill('#ab-change-form [name=saleDelta]',String(delta));
+     await p.fill('#ab-change-form [name=costDelta]',String(cost));
+     await ab('submit-change');
+     await p.reload();await tab('名单出票');assert.match(await txt(),/报价变更尚未办结/);
+     await tab('订单资料');
+     for(let i=0;i<2;i++){
+       await p.locator('.ar-action [data-ab=change]').first().click();await ab('review');
+       await p.fill('#ab-opinion','同意调价');await p.locator('[data-ab=decision][data-id$="通过"]').click();
+     }
+     await p.locator('.ar-action [data-ab=change]').first().click();await ab('business');await ab('save-business');
+     await p.reload();await p.waitForSelector('.ao-track');assert.match(await txt(),/已生效/);
+   };
+   await reprice(100,80);
+   assert.match(await txt(),/1,300/);assert.match(await txt(),/1,200/);await shot('approved');
+   await tab('收付款');await action('collect-order');assert.match(await p.innerText('#af-original-funds'),/已失效/);
+   console.log('PASS 个人无团订单，原价 1200，调价经两级审批与结果登记后应收 1300，重办前列出失效申请');
+   await tick();
+   await p.selectOption('#af-drawer [name=collectionMethod]','公账转账');
+   await af('collection-submit');await p.locator('#af-drawer a[href*="collection="]').last().click();
+   await p.waitForURL(/air-funds.html/);await af('receipt-for-collection');
+   await p.fill('#af-drawer [name=amount]','1500');await af('register');
+   await allocated(guest).fill('900');await af('receipt-handle');
+   await detail(guest,'名单出票');assert.match(await txt(),/现结收款尚未满足/);
+   await tab('收付款');assert.match(await txt(),/可用预收.*600/);await action('collect-order');
+   await p.locator('#af-drawer a[href*="collection="]').last().click();await af('receipt');
+   assert.equal(await allocated(guest).inputValue(),'400');await af('receipt-handle');
+   await detail(guest,'名单出票');assert.match(await txt(),/可出票/);
+   await tab('收付款');assert.match(await txt(),/可用预收.*200/);
+   assert.equal(await p.locator('[data-ao=collect-order]').count(),0);
+   console.log('PASS 公账到账 1500，分配 900 未放行，再认 400 满足应收 1300，剩余 200 为客户预收');
+   await reprice(-100,-80);await tab('收付款');assert.match(await txt(),/实收超出应收.*100/);
+   await p.getByText('查看资金记录',{exact:true}).click();await af('price-refund');
+   assert.equal(await p.inputValue('#af-drawer [name=orderId]'),guest.id);
+   assert.equal(await p.inputValue('#af-drawer [name=amount]'),'100');
+   await af('save-refund');assert.match(await p.innerText('#af-drawer'),/审批中/);
+   await shot('refund');
+   await p.reload();await p.waitForSelector('#af-drawer.show');
+   assert.equal(await p.locator('[data-af=price-refund]').count(),0);
+   console.log('PASS 已认款后降价 100，原资金记录发起 100 退款审批，同一差额不能重复申请');
+   await go('tour/air-customers.html');
+   const openBuyer=async name=>{
+     await p.locator('#air-customers tbody tr').filter({hasText:name}).getByText('详情').click();
+     await p.waitForSelector('#air-customers h1');
+   };
+   await openBuyer('北京凯撒国际旅行社');
+   await p.locator('[data-view="订单与团队"]').click();
+   assert.equal(await p.locator('#air-customers a[href*=air-order-edit]').count(),0);
+   await go(edit);await field('customerType').selectOption('内部');
+   assert.equal(await field('sourceOrder').inputValue(),'MD-SK-001');
+   await field('customerType').selectOption('散客');await action('confirm-ok');
+   assert.equal(await field('customer').inputValue(),'');
+   const inquiry=await save(false);assert.equal(inquiry.people.length,0);
+   assert.match(await txt(),/待补价格/);
+   console.log('PASS 从内部接收公司引用委托，切回外部清除原名单和价格，草稿显示价格缺口');
+   await go('tour/air-customers.html');await openBuyer('华远科技有限公司');
+   await p.locator('[data-view="合作条款"]').click();
+   const ac=k=>p.locator('[data-ac="'+k+'"]').click();
+   await ac('terms');await p.selectOption('#ac-layer [name=terms]','月结');
+   await p.fill('#ac-layer [name=contract]','HF-QY-03');await p.fill('#ac-layer [name=limit]','80000');
+   await ac('save');await ac('review');await ac('approve');
+   await go(list);await p.getByText('导入建单',{exact:true}).click();await p.click('[data-ati=open][data-id=pnr]');
+   await p.click('[data-ati=next]');await p.click('[data-ati=save]');
+   await p.locator('#ao-layer a[href*="air-order-edit"]').click();
+   await p.waitForSelector('#ao-edit-form');await tab('行程与机位');assert.equal(await field('bookingPnr').inputValue(),'QWERTY');
+   await tab('价格与结算');const pnr=await save();assert.equal(pnr.legs.length,2);assert.equal(pnr.people.length,2);
+   assert.equal(pnr.clientTerms.terms,'月结');assert.equal(pnr.clientTerms.contract,'HF-QY-03');
+   await confirm(pnr);await tab('名单出票');
+   assert.equal(await p.locator('.ar-ready').count(),4);await shot('monthly');
+   console.log('PASS 订座文本转原草稿，保留两人两段和订座编码，企业按当单月结合同，未收可出四个航段记录');
+   await tick(36*3600000);await p.reload();await p.waitForSelector('.ar-check');
+   assert.match(await txt(),/最晚出票时间已过/);await action('renew-limit');await action('save-limit');
+   assert.equal(await p.locator('.ar-ready').count(),4);
+   console.log('PASS 最晚出票时间过期后，原单核对新时限，保留确认时的原价');
+
+   await tick();await go('finance/air-funds.html');
+   await p.locator('[data-af=tab][data-id="到账认款"]').click();await p.click('[data-af=new-receipt]');
+   const buyer='远行同业旅行社';
+   for(const [k,v] of Object.entries({customer:buyer,payer:buyer,amount:'1500'}))await p.fill('#af-drawer [name='+k+']',v);
+   await af('register');await p.selectOption('[name=receiptMode]','保留客户预收');await af('receipt-handle');
+   const late=await create(1000,false,false,buyer);await tab('收付款');
+   assert.match(await txt(),/可用预收.*1,500/);await p.locator('.ar-action a[href*="advance="]').click();
+   await af('advance-allocate');assert.equal(await p.inputValue('[data-advance-order="'+late.id+'"]'),'1000');
+   await af('advance-use');await detail(late,'名单出票');assert.match(await txt(),/可出票/);
+   await tab('收付款');assert.match(await txt(),/可用预收.*500/);await shot('advance');
+   console.log('PASS 首单前预收 1500，建单后从原单核销 1000，剩余 500 保留原客户');
+   assert.deepEqual(errors,[]);
+ }catch(e){
+   console.error(p.url(),(await p.locator('body').innerText()).slice(-490));throw e;
+ }finally{await p.close();}
+}
+(async()=>{const browser=await chromium.launch({channel:'chrome'});try{await run(browser);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

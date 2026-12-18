@@ -7,6 +7,10 @@
   <link rel="stylesheet" href="../../shared/style.css">
   <link rel="stylesheet" href="../../shared/supplier-prepayment-return.css">
   <link rel="stylesheet" href="../../shared/cruise-finance.css">
+  <style>
+    .air-advance-open :is(#balanceRows,#sourceRows,#offsetRows,#workCandidateRows,#fileRows) td{white-space:normal!important;overflow-wrap:anywhere;line-height:1.6}
+    .air-advance-open #airAdvanceError{color:#b42318}
+  </style>
 </head>
 <body>
   <script src="../../shared/nav-merchant.js"></script>
@@ -282,6 +286,7 @@
         <section class="drawer-section">
           <div class="drawer-section-head"><h3 class="drawer-section-title" id="workSectionTitle">本次处理</h3></div>
 
+          <div class="work-mode-section" data-work-section="air" id="airAdvanceFields" hidden></div>
           <div class="work-mode-section" data-work-section="allocate" hidden>
             <div class="form-row">
               <div class="form-group">
@@ -546,8 +551,12 @@
   <script>CruiseContractPrepaymentUI.mount();</script>
   <script src="../../shared/supplier-prepayment-return-model.js"></script>
   <script src="../../shared/supplier-prepayment-return.js"></script>
+  <script src="../../shared/air-funds-model.js?v=20261218-pay12"></script>
+  <script src="../../shared/air-payables-model.js?v=20261218-pay12"></script>
+  <script src="../../shared/air-supplier-advance.js?v=20261218-pay12"></script>
   <script>
     (function () {
+      var airAdvance = window.AirSupplierAdvance();
       var rows = Array.from(document.querySelectorAll('#prepaymentRows tr'));
       var detailTabs = Array.from(document.querySelectorAll('[data-detail-tab]'));
       var detailPanels = Array.from(document.querySelectorAll('[data-detail-panel]'));
@@ -799,6 +808,9 @@
         }).join('');
         CruisePrepayment.detail(row);
         CruiseContractPrepaymentUI.detail(row);
+        document.getElementById('balanceRows').closest('table').querySelector('thead tr').children[3].textContent = data.airAdvance ? '团号' : '余额';
+        detailDrawer.classList.toggle('air-advance-open',!!data.airAdvance);
+        if(data.airAdvance) airAdvance.detail(row,renderDescription);
       }
 
       function actionForStatus(status) {
@@ -868,6 +880,7 @@
       }
 
       function updateRowCells(row) {
+        if(row.dataset.airAdvance && airAdvance.render(row)) return;
         if (window.SupplierPrepaymentReturnUI && window.SupplierPrepaymentReturnUI.renderRow(row)) return;
         if (window.SupplierFinanceUI.renderRow(row)) return;
         row.children[4].innerHTML = '<div class="table-cell-main"><strong>' + escapeHtml(row.dataset.offset) + '</strong><span>余额 ' + escapeHtml(row.dataset.balance) + '</span></div>';
@@ -902,6 +915,7 @@
 
       function showWorkSections(action) {
         var sections = {
+          air: ['candidates','air'],
           allocate: ['allocate'],
           offset: ['candidates', 'offset'],
           confirm: ['candidates', 'confirm'],
@@ -1038,6 +1052,9 @@
         workDrawer.classList.toggle("cruise-finance-open", CruisePrepayment.match(row));
         CruisePrepayment.work(row, activeAction);
         CruiseContractPrepaymentUI.work(row,activeAction);
+        workDrawer.classList.toggle('air-advance-open',!!row.dataset.airAdvance);
+        if(row.dataset.airAdvance) airAdvance.work(row);
+        else document.getElementById('airAdvanceFields').replaceChildren();
         openLayer(workDrawer);
       }
 
@@ -1068,6 +1085,15 @@
 
       function confirmWork() {
         if (!activeRow) return;
+        if(activeRow.dataset.airAdvance){
+          if(!airAdvance.submit(activeRow)) return;
+          closeLayer(workDrawer);
+          updateCounts();
+          if(activeStatus!=='全部') switchStatus(activeRow.dataset.status);
+          else applyFilters();
+          notify('已更新原预付分配和付款余额');
+          return;
+        }
         if(CruiseContractPrepaymentUI.manages(activeRow)){
           try {
             CruiseContractPrepaymentUI.submit(activeRow,activeAction);
@@ -1163,10 +1189,17 @@
       function openFromParams() {
         if (window.SupplierFinanceUI.openFromParams()) return;
         var params = new URLSearchParams(window.location.search);
+        if (params.get('air') === '1') {
+          setValue('dateStart','');setValue('dateEnd','');
+          setValue('prepayKeyword','航服票代预付');switchStatus('全部');return;
+        }
         var query = params.get('prepayNo') || params.get('paymentNo') || params.get('payableNo') || params.get('supplier');
         if (!query) return;
         var row = rows.find(function (item) { return rowText(item).indexOf(query) >= 0; });
         if (!row) return;
+        if(row.dataset.airAdvance){
+          setValue('dateStart','');setValue('dateEnd','');
+        }
         switchStatus(row.dataset.status);
         if(CruiseContractPrepaymentUI.manages(row)&&!window.caesarUI)window.addEventListener('load',function(){openDetail(row);},{once:true});
         else openDetail(row);

@@ -1,4 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),M=require('../shared/air-orders-model.js');
+// 这四项办理 11 月 20 日原团联运，按首次选位的业务日核对。日期边界另测。
+test.beforeEach(t=>{t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-18T10:00:00+08:00')});});
 function team(){const o=M.blank();o.type='团队票';M.teamSource.mode(o,'按团期');M.teamSource.selectGroup(o,'EU20261120001');M.teamSource.selectSeat(o,'AIR-EU-20261120');o.bookingPnr='TEAM26';o.bookingAirlineNo='CA26';M.syncTickets(o);return o;}
 test('机位识别包含去返程，解除引用后原行程成为待采购内容',()=>{
   const o=team();assert.ok(o.legs.every(l=>M.seatForLeg(o,l)?.id===o.seat));

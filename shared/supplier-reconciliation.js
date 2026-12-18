@@ -6,7 +6,8 @@
   root.dataset.ready = 'true';
   const M = window.SupplierReconciliationModel;
   const agreements = window.SupplierCompanyAgreements;
-  const session = M.createSession(root.dataset.reconciliationApp, agreements);
+  const air = root.dataset.reconciliationApp==='merchant'&&new URLSearchParams(location.search).get('air')==='1'&&window.airSupplierScope?.();
+  const session = air?.session || M.createSession(root.dataset.reconciliationApp, agreements);
   const merchant = session.role === 'merchant';
   if(!merchant){const identity=()=>{const badge=document.querySelector('.workspace-current-text');if(badge)badge.textContent=session.supplier;};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',identity,{once:true});else identity();}
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -29,20 +30,20 @@
     '<div class="modal-overlay drawer-overlay rec-overlay" hidden aria-hidden="true"><div class="modal drawer-modal rec-drawer" role="dialog" aria-modal="true" aria-labelledby="recDrawerTitle" tabindex="-1"><div class="modal-header"><div id="recDrawerTitle" class="modal-title"></div><button type="button" class="modal-close" data-rec-action="close" aria-label="关闭">×</button></div><div class="modal-body rec-body"></div><div class="modal-footer rec-footer"></div></div></div>' +
     '<div class="modal-overlay rec-confirm-overlay" hidden><div class="modal modal-sm modal-confirm" role="alertdialog" aria-modal="true" aria-labelledby="recConfirmTitle" aria-describedby="recConfirmText" tabindex="-1"><div class="modal-header"><div class="modal-title" id="recConfirmTitle">确认操作</div></div><div class="modal-body" id="recConfirmText"></div><div class="modal-footer">'+button('cancel-confirm','取消')+button('accept-confirm','确认',true)+'</div></div></div>';
   const list = root.querySelector('.rec-list'), overlay = root.querySelector('.rec-overlay'), body = root.querySelector('.rec-body'), footer = root.querySelector('.rec-footer'), confirmOverlay = root.querySelector('.rec-confirm-overlay');
-  const adjustments=window.SupplierAdjustmentUI?.create({session,body,footer,esc,money,section,open,detail,error,confirm,leave:fn=>{if(dirty)confirm('有未保存的内容，确认放弃本次修改？',fn);else fn();}});
+  const adjustments=air?null:window.SupplierAdjustmentUI?.create({session,body,footer,esc,money,section,open,detail,error,confirm,leave:fn=>{if(dirty)confirm('有未保存的内容，确认放弃本次修改？',fn);else fn();}});
   let toastTimer;
   function toast(message) { const node=root.querySelector('.rec-toast'); node.textContent=message; node.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>node.hidden=true,4500); }
   function error(message) { const node=body.querySelector('.rec-error'); node.textContent=message; node.hidden=false; node.scrollIntoView({block:'nearest'}); }
   function listRender() {
-    const rows=session.list().filter(s=>(!filters.company||s.company===filters.company)&&(!filters.supplier||s.supplier===filters.supplier)&&(!filters.state||s.state===filters.state)&&(!filters.start||s.end>=filters.start)&&(!filters.end||s.start<=filters.end)&&(!filters.keyword||[s.id,s.supplier,s.company,...s.lines.flatMap(l=>[l.order,l.tour,l.name])].join(' ').toLowerCase().includes(filters.keyword.toLowerCase())));
+    const rows=session.list().filter(s=>(!filters.company||s.company===filters.company)&&(!filters.supplier||s.supplier===filters.supplier)&&(!filters.state||s.state===filters.state)&&(!filters.start||s.end>=filters.start)&&(!filters.end||s.start<=filters.end)&&(!filters.keyword||[s.id,s.supplier,s.company,s.agreement,...s.lines.flatMap(l=>[l.id,l.order,l.tour,l.name])].join(' ').toLowerCase().includes(filters.keyword.toLowerCase())));
     list.innerHTML='<section class="filter-card filter-card-compact list-surface-filter rec-filter" data-list-filter-enhanced="true" aria-label="供应商对账筛选"><div class="list-surface-filter-layout"><div class="list-surface-filter-fields">'+
       '<div class="filter-item"><input id="recKeyword" type="search" aria-label="对账单、订单或团期" placeholder="对账单 / 订单 / 团期" value="'+esc(filters.keyword)+'"></div>'+
       '<div class="filter-item filter-item-sm"><select id="recCompany" aria-label="采购公司">'+options(session.companies,filters.company,'全部采购公司')+'</select></div>'+
       (merchant?'<div class="filter-item filter-item-sm"><select id="recSupplier" aria-label="供应商">'+options(vendors,filters.supplier,'全部供应商')+'</select></div>':'')+
       '<div class="filter-item filter-item-sm"><select id="recStatus" aria-label="对账状态"><option value="">全部状态</option>'+workflowStates.filter(s=>merchant||s!=='draft').map(s=>'<option value="'+s+'"'+(s===filters.state?' selected':'')+'>'+state({state:s})+'</option>').join('')+'</select></div>'+
       '<div class="filter-item filter-item-wide"><div class="date-range"><input id="recStart" type="date" aria-label="对账期间开始" value="'+esc(filters.start)+'"><span>至</span><input id="recEnd" type="date" aria-label="对账期间结束" value="'+esc(filters.end)+'"></div></div>'+
-      '<div class="filter-actions">'+button('search','搜索')+button('reset','重置')+'</div></div>'+(merchant?'<div class="filter-actions list-surface-filter-actions list-filter-pinned-actions">'+button('purchases','采购依据')+button('create','新建对账',true)+'</div>':'')+'</div></section>'+
-      '<div class="table-wrap list-surface-table rec-table-wrap"><table class="rec-table"><colgroup><col class="rec-col-statement"><col class="rec-col-company"><col class="rec-col-period"><col class="rec-col-count"><col class="rec-col-money"><col class="rec-col-status"><col class="rec-col-action"></colgroup><thead><tr><th>对账单'+(merchant?' / 供应商':'')+'</th><th>采购公司</th><th>对账期间</th><th>订单数</th><th>本次对账金额</th><th>对账状态</th><th class="rec-action-cell">操作</th></tr></thead><tbody>'+rows.map(s=>'<tr data-rec-id="'+s.id+'"><td><strong class="rec-line">'+s.id+'</strong><span class="rec-muted rec-line">'+esc(merchant?s.supplier:'第 '+s.revision+' 版')+'</span></td><td>'+esc(s.company)+'</td><td><span class="rec-line">'+s.start+'</span><span class="rec-muted rec-line">至 '+s.end+'</span></td><td>'+new Set(s.lines.map(l=>l.order)).size+' 单</td><td class="rec-amount">'+money(currentTotal(s),s.currency)+(s.state==='confirmed'&&s.sealAttachment?'<span class="rec-muted rec-line">盖章件：第 '+s.sealAttachment.version+' 版</span>':'')+'</td><td>'+tag(s)+'</td><td class="rec-action-cell"><div class="table-action"><button type="button" class="table-action-primary" data-rec-open="'+s.id+'">'+(merchant?(s.state==='draft'?'编辑':s.state==='disputed'?'处理':'详情'):(s.state==='pending'?'确认':'详情'))+'</button></div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="7" class="rec-empty">没有符合条件的对账单</td></tr>')+'</tbody></table></div><div class="pagination list-surface-pagination"><span>共 '+rows.length+' 条</span></div>';
+      '<div class="filter-actions">'+button('search','搜索')+button('reset','重置')+'</div></div>'+(merchant?'<div class="filter-actions list-surface-filter-actions list-filter-pinned-actions">'+(air?'<a class="btn btn-secondary" href="../finance/air-reconciliation.html">返回采购对账</a>'+button('air-sources','采购依据',true):button('purchases','采购依据')+button('create','新建对账',true))+'</div>':'')+'</div></section>'+
+      '<div class="table-wrap list-surface-table rec-table-wrap"><table class="rec-table"><colgroup><col class="rec-col-statement"><col class="rec-col-company"><col class="rec-col-period"><col class="rec-col-count"><col class="rec-col-money"><col class="rec-col-status"><col class="rec-col-action"></colgroup><thead><tr><th>对账单'+(merchant?' / 供应商':'')+'</th><th>采购公司</th><th>对账期间</th><th>订单数</th><th>本次对账金额</th><th>对账状态</th><th class="rec-action-cell">操作</th></tr></thead><tbody>'+rows.map(s=>'<tr data-rec-id="'+s.id+'"><td><strong class="rec-line">'+s.id+'</strong><span class="rec-muted rec-line">'+esc(merchant?s.supplier:'第 '+s.revision+' 版')+'</span></td><td>'+esc(s.company)+'</td><td><span class="rec-line">'+s.start+'</span><span class="rec-muted rec-line">至 '+s.end+'</span></td><td>'+new Set(s.lines.map(l=>l.order)).size+' 单</td><td class="rec-amount">'+money(currentTotal(s),s.currency)+(s.state==='confirmed'&&s.sealAttachment?'<span class="rec-muted rec-line">盖章件：第 '+s.sealAttachment.version+' 版</span>':'')+'</td><td>'+tag(s)+'</td><td class="rec-action-cell"><div class="table-action"><button type="button" class="table-action-primary" data-rec-open="'+s.id+'">'+(merchant?(air&&s.state==='pending'?'核对':s.state==='draft'?'编辑':s.state==='disputed'?'处理':'详情'):(s.state==='pending'?'确认':'详情'))+'</button></div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="7" class="rec-empty">没有符合条件的对账单</td></tr>')+'</tbody></table></div><div class="pagination list-surface-pagination"><span>共 '+rows.length+' 条</span></div>';
   }
   function open(title) { root.querySelector('.rec-toast').hidden=true; returnFocus=document.activeElement; root.querySelector('#recDrawerTitle').textContent=title; overlay.hidden=false; overlay.setAttribute('aria-hidden','false'); requestAnimationFrame(()=>{overlay.classList.add('show'); overlay.querySelector('[role="dialog"]').focus();}); dirty=false; body.scrollTop=0; }
   function close(force) { if(dirty&&!force) { confirm('有未保存的内容，确认放弃本次修改？',()=>close(true)); return; } dirty=false; overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true'); setTimeout(()=>{overlay.hidden=true; if(returnFocus&&returnFocus.isConnected)returnFocus.focus();},240); }
@@ -144,7 +145,7 @@
     if(merchant&&s.state==='reviewing'){reviewingForm(s);return;}
     if(!merchant&&s.state==='returned'){billForm(s);return;}
     billEditing=null;editing=null; active=s;
-    const responding=!merchant&&s.state==='pending', resolving=merchant&&s.state==='disputed';
+    const responding=(!merchant||air)&&s.state==='pending', resolving=merchant&&s.state==='disputed';
     body.innerHTML='<div class="rec-error" role="alert" hidden></div>'+summary(s)+'<div class="rec-agreement">合作协议 '+esc(s.agreement)+'</div>'+section('订单费用核对')+
       s.lines.map(l=>lineEvidence(l,s.currency,['reviewing','returned'].includes(s.state))+(l.claim!==undefined?'<dl class="rec-difference"><div><dt>供应商主张</dt><dd>'+money(l.claim,s.currency)+'</dd></div><div><dt>与'+(l.actualBasis?'实际服务':'原对账')+'差额</dt><dd>'+money((M.cents(l.claim)-M.cents(l.actualBasis?.amount??l.amount))/100,s.currency)+'</dd></div></dl><div class="rec-basis">异议依据：'+esc(l.claimReason)+'</div>':'')+
         (responding?'<div class="rec-form-grid rec-line-response" data-rec-answer="'+l.id+'"><label>核对结果<select class="form-control" data-rec-result><option value="">请选择</option><option value="agree">一致</option><option value="dispute">有异议</option></select></label><label data-rec-claim-field hidden>我方主张金额（'+s.currency+'）<input class="form-control" type="number" min="0" step="0.01" data-rec-claim></label><label class="rec-full" data-rec-claim-field hidden>异议原因及依据<textarea class="form-control" rows="2" data-rec-reason></textarea></label></div>':'')+
@@ -152,9 +153,25 @@
       (s.remark?'<div class="rec-basis">对账备注：'+esc(s.remark)+'</div>':'')+
       billsSection(s)+(s.state==='confirmed'?sealSection(s)+(adjustments?adjustments.list(s):'')+confirmed(s):'')+(responding?section('盖章确认')+'<div class="rec-return-note">全部费用确认一致时，须上传与当前第 '+s.revision+' 版对账金额一致的盖章件；如有异议，本次只提交差异，不使用盖章件。</div><div class="rec-form-grid rec-seal-form"><label class="rec-full">当前版本盖章件<input id="recSealFile" class="form-control" type="file" accept=".pdf,.jpg,.jpeg,.png"><span class="rec-muted">支持PDF或图片，不超过10MB</span></label><label class="rec-full">附件说明<textarea id="recSealNote" class="form-control" rows="2" maxlength="300" placeholder="可填写盖章日期或补充说明"></textarea></label><label class="rec-full rec-seal-check"><span><input id="recSealConfirm" type="checkbox"> 我已核对盖章件对应本单当前版本和金额</span></label></div>':'')+history(s);
     footer.innerHTML=button('close','关闭')+(responding?button('respond','提交核对',true):resolving?button('save-resolution','保存处理')+button('resubmit','重新提交',true):'');
+    if(air&&responding){
+      body.querySelectorAll('[data-rec-answer]').forEach((row,i)=>{
+        row.querySelector('[data-rec-result]').value='agree';
+        row.querySelector('[data-rec-claim]').value=s.lines[i].amount+100;
+        row.querySelector('[data-rec-reason]').value='供应商结算单差额（演示）';
+      });
+      body.querySelector('#recSealConfirm').checked=true;
+      body.querySelector('#recSealNote').value='本版盖章确认（演示）';
+      body.querySelector('#recSealFile').insertAdjacentHTML('afterend','<span class="rec-muted">本版默认使用演示盖章件，可替换。</span>');
+    }
+    if(air&&resolving)body.querySelectorAll('[data-rec-decision]').forEach(row=>{
+      const item=s.lines.find(l=>l.id===row.dataset.recDecision);
+      row.querySelector('[data-rec-accepted]').value ||= item.amount;
+      row.querySelector('[data-rec-basis]').value ||= '双方核实，按原采购确认金额（演示）';
+    });
     open(responding?'核对对账单':resolving?'处理对账差异':'对账详情');
   }
   function confirmed(s) {
+    if(air)return section('原付款与预付')+air.result(s,esc,money);
     const p=s.payment;
     return '<section class="rec-section">'+section('款项与票据')+(p?'<dl class="rec-facts"><div><dt>已冲抵预付款</dt><dd>'+money(p.offset,s.currency)+'</dd></div><div><dt>尾款实际已付</dt><dd>'+money(p.paid,s.currency)+'</dd></div><div><dt>剩余未付</dt><dd>'+money((M.cents(M.sum(s.lines))-M.cents(p.offset)-M.cents(p.paid))/100,s.currency)+'</dd></div></dl><div class="rec-basis">'+esc(p.reference)+' · 在途付款 '+money(p.inTransit,s.currency)+'；尚可申请 '+money((M.cents(M.sum(s.lines))-M.cents(p.offset)-M.cents(p.paid)-M.cents(p.inTransit))/100,s.currency)+'</div>':'<div class="rec-basis">财务承接：待核对应付与预付冲抵</div>')+
       (merchant?'<div class="rec-related"><a href="../finance/finance-supplier-bills.html?statementNo='+s.id+'&amp;revision='+s.revision+'">供应商账单</a><a data-rec-payment="'+s.id+'" data-rec-version="'+s.revision+'" href="fulfillment-payment-apply.html?statementNo='+s.id+'&amp;revision='+s.revision+'">付款申请</a>'+[['finance-payable.html','应付管理'],['finance-prepayment-offset.html','预付冲抵'],['finance-payment-apply.html','付款复核'],['finance-payment.html','付款记录'],['finance-invoice.html','票据核验'],['finance-payment-return.html','付款退回']].map(([file,label])=>'<a href="../finance/'+file+'?statementNo='+s.id+'&amp;revision='+s.revision+'">'+label+'</a>').join('')+'</div>':invoiceSection(s)+refundSection(s))+'</section>';
@@ -174,7 +191,7 @@
     else html+='<p class="rec-handler">当前办理：'+s.company+'资金岗核对到账</p>';
     return html+f.submissions.map(x=>'<div class="rec-history">退款凭据 '+esc(x.reference)+' · '+money(x.amount,s.currency)+' · '+esc(x.date)+'<p class="rec-basis">'+esc(x.file)+' · '+esc(x.basis)+'</p></div>').join('');
   }
-  function success(s,message) { listRender(); detail(s); toast(message+'（当前页面演示）'); }
+  function success(s,message) { if(air)air.persist(); listRender(); detail(s); toast(message+'（当前页面演示）'); }
   root.addEventListener('click',event=>{
     if(adjustments?.handle(event))return;
     const payLink=event.target.closest('[data-rec-payment]');
@@ -184,6 +201,21 @@
     const action=event.target.closest('[data-rec-action]')?.dataset.recAction;
     if(!action) { if(event.target===overlay)close(); return; }
     try {
+      if(air&&action==='air-sources'){
+        const statements=session.list().filter(s=>s.state!=='void');
+        const rows=session.sources().map(l=>{
+          const statement=statements.find(s=>s.lines.some(item=>item.id===l.id));
+          const used=session.availability(l.id);
+          const action=statement?'<button type="button" class="btn btn-secondary" data-rec-open="'+esc(statement.id)+'">查看 '+esc(statement.id)+'</button>':
+            used?esc(used):'<button class="btn btn-secondary" data-rec-action="air-start" data-plan="'+esc(l.id)+'">发起对账</button>';
+          return '<div class="rec-line-card rec-air-source"><div><strong>'+esc(l.supplier+' · '+l.name)+'</strong><small>'+
+             esc([l.agreement,l.id.replace(/^INVENTORY:([^:]+):[0-9]+$/,'机位批次 $1'),l.tour==='—'?'':l.tour,l.date].filter(Boolean).join(' / '))+'</small></div><b>'+money(l.amount,l.currency)+'</b><div>'+action+'</div></div>';
+        });
+        body.innerHTML='<div class="rec-error" role="alert" hidden></div><input class="form-control" id="recAirFind" type="search" aria-label="查找采购依据" placeholder="供应商 / 协议 / 团号 / 付款节点 / 对账单">'+
+          rows.join('')+'<p id="recAirEmpty" '+(rows.length?'hidden':'')+'>没有符合条件的采购依据</p>';
+        footer.innerHTML=button('close','关闭');open('航服采购依据');return;
+      }
+      if(air&&action==='air-start'){success(air.start(event.target.dataset.plan),'已按原采购依据发起对账');return;}
       if(action==='purchases')window.SupplierPurchaseUI.open(session,listRender);
       if(action==='close')close();
       if(action==='create')draftForm();
@@ -195,7 +227,7 @@
       if(action==='reset') { filters={keyword:'',company:'',supplier:'',state:'',start:'',end:''};listRender(); }
       if(action==='save'||action==='submit') { const s=session.saveDraft(draftData(),editing,action==='submit');dirty=false;listRender();close(true);toast((action==='submit'?'已提交对账，待供应商确认':'已保存对账草稿')+'（当前页面演示）'); }
       if(action==='void')confirm('确认作废这张草稿？作废后释放已选费用明细，保留本单记录。',()=>{session.voidDraft(editing);dirty=false;close(true);listRender();toast('草稿已作废');});
-      if(action==='respond') { const answers=[...body.querySelectorAll('[data-rec-answer]')].map(el=>({id:el.dataset.recAnswer,result:el.querySelector('[data-rec-result]').value,amount:el.querySelector('[data-rec-claim]').value,reason:el.querySelector('[data-rec-reason]').value}));const file=body.querySelector('#recSealFile').files[0];if(file&&(!/\.(pdf|jpe?g|png)$/i.test(file.name)||file.size>10*1024*1024))throw Error('请选择不超过10MB的PDF或图片盖章件'); const s=session.respond(active.id,active.revision,answers,{file:file?.name,note:body.querySelector('#recSealNote').value,confirmed:body.querySelector('#recSealConfirm').checked});success(s,s.state==='confirmed'?'盖章件已随本版对账确认':'已提交差异，待采购公司处理'); }
+      if(action==='respond') { const answers=[...body.querySelectorAll('[data-rec-answer]')].map(el=>({id:el.dataset.recAnswer,result:el.querySelector('[data-rec-result]').value,amount:el.querySelector('[data-rec-claim]').value,reason:el.querySelector('[data-rec-reason]').value}));const file=body.querySelector('#recSealFile').files[0];if(file&&(!/\.(pdf|jpe?g|png)$/i.test(file.name)||file.size>10*1024*1024))throw Error('请选择不超过10MB的PDF或图片盖章件'); const s=session.respond(active.id,active.revision,answers,{file:file?.name||(air?'本版演示盖章件.pdf':''),note:body.querySelector('#recSealNote').value,confirmed:body.querySelector('#recSealConfirm').checked});success(s,s.state==='confirmed'?'盖章件已随本版对账确认':'已提交差异，待采购公司处理'); }
       if(action==='view-seal') toast('当前页已记录盖章件名称、版本、上传人和时间；正式下载由文件服务承接');
       if(action==='save-resolution'||action==='resubmit') { const decisions=[...body.querySelectorAll('[data-rec-decision]')].map(el=>({id:el.dataset.recDecision,amount:el.querySelector('[data-rec-accepted]').value,reason:el.querySelector('[data-rec-basis]').value})); const s=session.resolve(active.id,active.revision,decisions,action==='resubmit');success(s,action==='resubmit'?'新版本已提交，待供应商重新确认':'已保存处理，对账仍在差异处理中'); }
       if(action==='refund-proof'){const val=id=>body.querySelector('#recRefund'+id).value,file=body.querySelector('#recRefundFile').files[0];if(file&&(!/\.(pdf|jpe?g|png)$/i.test(file.name)||file.size>10*1024*1024))throw Error('请选择不超过10MB的PDF或图片材料');const s=session.refundProof(active.id,active.revision,{amount:val('Amount'),reference:val('Ref'),date:val('Date'),file:file?.name,basis:val('Basis')});success(s,'退款凭据已提交，待采购公司核对实际到账');}
@@ -205,6 +237,13 @@
     } catch(e) { if(!overlay.hidden)error(e.message);else toast(e.message); }
   });
   body.addEventListener('input',event=>{
+    if(air&&event.target.id==='recAirFind'){
+      const word=event.target.value.trim().toUpperCase();
+      const rows=[...body.querySelectorAll('.rec-air-source')];
+      rows.forEach(el=>el.hidden=!el.textContent.toUpperCase().includes(word));
+      body.querySelector('#recAirEmpty').hidden=rows.some(el=>!el.hidden);
+      return;
+    }
     dirty=true;const t=event.target;
     if(t.id==='recCandidateKeyword')renderCandidates();
     if(t.id==='recBillKeyword')renderBillCandidates();
@@ -212,6 +251,7 @@
     if(t.matches('[data-rec-review-amount]'))updateReviewOutcome();
   });
   body.addEventListener('change',event=>{
+    if(air&&event.target.id==='recAirFind')return;
     dirty=true;const target=event.target;
     if(target.matches('[data-rec-bill-select]')){if(target.checked)candidateIds.add(target.dataset.recBillSelect);else candidateIds.delete(target.dataset.recBillSelect);renderBillCandidates();}
     if(target.id==='recBillCompany'){const company=target.value;body.querySelector('#recBillAgreement').innerHTML=options([...new Set(session.sources().filter(l=>l.company===company).map(l=>l.agreement))]);candidateIds.clear();renderBillCandidates();}
@@ -236,4 +276,8 @@
     try {const record=session.get(refId);if(refParams.get('revision')&&Number(refParams.get('revision'))!==record.revision)throw Error('对账版本已变化，请核对当前版本');detail(record);}catch(err){toast(err.message);}
   }
   if(merchant&&window.SupplierPaymentRequestUI)window.SupplierPaymentRequestUI.fromParams(id=>session.get(id),()=>{const id=new URLSearchParams(location.search).get('statementNo');try{detail(session.get(id));}catch(e){toast(e.message);}});
+  if(air){
+    const original=new URLSearchParams(location.search).get('statement');
+    if(session.list().some(x=>x.id===original))detail(session.get(original));
+  }
 })();

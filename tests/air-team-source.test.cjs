@@ -23,7 +23,8 @@ test('切换来源清除旧名单、机位、订座、报价，外部委托不�
   const o=fresh();M.teamSource.selectGroup(o,'EU20261120001');Object.assign(o,{seat:'AIR-EU-20261120',bookingPnr:'OLD123',sale:32800,installments:[{date:'2026-11-01',amount:32800}]});
   M.teamSource.mode(o,'外部委托');assert.equal(o.customerType,'同行');assert.equal(o.group,'');assert.equal(o.sourceOrder,'');assert.equal(o.sourceOrders.length,0);assert.equal(o.people.length,0);assert.equal(o.seat,'');assert.equal(o.bookingPnr,'');assert.equal(o.sale,'');assert.equal(o.installments.length,0);assert.deepEqual(M.teamSource.errors(o),[]);
 });
-test('整团多来源可提交，仍需确认和接收名单，不能被当成手工名单自动确认',()=>{
+test('整团多来源可提交，仍需确认和接收名单，不能被当成手工名单自动确认',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-18T10:00:00+08:00')});
   const o=fresh();M.teamSource.selectGroup(o,'EU20261120001');
   Object.assign(o,{supplier:'中国国际航空',carrier:'中国国际航空',account:'国航平台 P01',fare:28000,tax:4000,cost:32000,sale:32800,priceBasis:'演示团队报价'});
   assert.deepEqual(M.validate(o),[]);M.submit(o,'superadmin');assert.equal(o.state,'待确认');assert.equal(o.roster.claimed,0);assert.equal(o.roster.accepted,0);

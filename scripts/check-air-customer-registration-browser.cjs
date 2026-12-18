@@ -1,0 +1,97 @@
+// 从项目根目录执行。传入网站根地址可复验预览页面，AIR_EVIDENCE 指定截图目录。
+const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('node:url');
+const {chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'playwright');
+const base=new URL('merchant/tour/',process.argv[2]||pathToFileURL(process.cwd()+path.sep));
+async function run(browser){
+  const p=await browser.newPage({viewport:{width:1440,height:950},timezoneId:'Asia/Shanghai'});
+  p.setDefaultTimeout(5000);
+  await p.clock.setFixedTime(new Date('2026-12-17T11:00:00+08:00'));
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  const page='air-customers.html',go=async(file=page)=>{await p.goto(new URL(file,base).href);assert.deepEqual(errors,[]);};
+  const click=k=>p.locator('[data-ac="'+k+'"]').click();
+  const f=k=>p.locator('#ac-layer [name="'+k+'"]');
+  const text=(s='#air-customers')=>p.innerText(s);
+  const pending=async()=>{await p.waitForSelector('[data-ac=review]');assert.equal(await p.locator('.ac-header a[href*="air-order-edit"]').count(),0);};
+  const load=()=>p.evaluate(()=>AirCustomers.load(AirFunds.load()).filter(x=>x.unit==='QY-002'));
+  const pick=async query=>{await go();await p.fill('input[name=q]',query);await click('search');await click('new');};
+  async function shot(name){
+    if(!process.env.AIR_EVIDENCE)return;
+    fs.mkdirSync(process.env.AIR_EVIDENCE,{recursive:true});
+    await p.waitForTimeout(370);await p.screenshot({path:path.join(process.env.AIR_EVIDENCE,name+'.png')});
+  }
+  try{
+    await pick('华北医疗');
+    assert.equal(await f('ref').inputValue(),'QY-002');assert.equal(await f('contact').inputValue(),'王主任');
+    assert.equal(await f('terms').inputValue(),'现结');
+    for(const k of ['contract','attachment','cycle','limit','exceptionBasis'])assert.ok(!await f(k).isVisible());
+    await f('basis').fill('购票委托 YL-17');await shot('01-cash');
+    await f('terms').selectOption('月结');await f('contract').fill('HF-WRONG');await f('limit').fill('1800');
+    await f('terms').selectOption('现结');assert.equal(await f('basis').inputValue(),'购票委托 YL-17');
+    await click('propose');await pending();
+    const customer=p.url(),[first]=await load(),v=first.versions[0];
+    assert.deepEqual([v.status,v.terms,v.basis,v.contract,v.file,v.cycle,v.limit],['待复核','现结','购票委托 YL-17','','','',0]);
+    await click('review');
+    assert.doesNotMatch(await text('#ac-layer'),/信用额度|HF-WRONG|合同附件|授信依据|例外依据|账期/);
+    await shot('02-review');await click('approve');assert.equal(await p.locator('[data-ac=review]').count(),0);
+    assert.equal(await p.locator('.ac-header a[href*=air-order-edit]').count(),0);
+    await go('air-order-edit.html?type=bsp');
+    await p.selectOption('#ao-edit-form [data-field=customerType]','企业');
+    await p.selectOption('#ao-edit-form [data-field=customer]',first.name);
+    assert.match(await text('#ao-edit-form'),/购票委托 YL-17/);assert.doesNotMatch(await text('#ao-edit-form'),/账期/);
+    assert.equal(await p.inputValue('#ao-edit-form [data-field=contact]'),'王主任');
+    await p.click('[data-ao=save-draft]');await p.waitForURL(/air-order-detail.html/);
+    await p.waitForSelector('.ao-summary');const original=p.url();
+    assert.match(await text('#air-orders-app'),/购票委托 YL-17/);assert.doesNotMatch(await text('#air-orders-app'),/约定账期/);
+    console.log('首购引用企业资料，现结一次提交复核。切回现结未带入月结合同或额度，复核后建单沿用原依据');
+    await pick('王主任');assert.equal(await f('source').inputValue(),'已有客户');
+    assert.match(await text('#ac-layer'),/查看已有客户/);assert.equal(await f('terms').count(),0);
+    await shot('03-reuse');await click('save');await p.waitForSelector('.ac-header');
+    assert.equal(new URL(p.url()).searchParams.get('id'),first.id);
+    assert.equal((await load()).length,1);assert.equal((await load())[0].versions.length,1);
+    await pick('QY-002');await f('currency').selectOption('USD');
+    assert.equal(await f('contact').inputValue(),'王主任');assert.equal(await f('terms').inputValue(),'现结');
+    assert.notEqual(await f('basis').inputValue(),v.basis);
+    await f('terms').selectOption('预付');await f('withContract').check();await f('contract').fill('YL-USD');
+    await click('propose');await pending();await click('review');await click('approve');
+    const usd=(await load()).find(x=>x.currency==='USD');
+    assert.notEqual(usd.id,first.id);assert.equal(usd.versions[0].contract,'YL-USD');assert.equal(usd.versions[0].terms,'预付');
+    await go(customer);assert.doesNotMatch(await text(),/YL-USD/);
+    console.log('复购复用同一记录。新币种引用联系人，预付可补合同，原人民币现结保持不变');
+    await click('terms');await f('terms').selectOption('月结');await f('limit').fill('0');
+    await f('contract').fill('YL-2027');await f('basis').fill('核准文件 YL-17');
+    await f('attachment').setInputFiles({name:'YL-2027.pdf',mimeType:'application/pdf',buffer:Buffer.from('演示附件')});
+    await shot('04-credit');await click('save');await click('review');await f('comment').fill('补充信用额度确认件');await click('reject');
+    assert.match(await text(),/补充信用额度确认件/);
+    await click('terms');assert.equal(await f('limit').inputValue(),'0');assert.equal(await f('contract').inputValue(),'YL-2027');
+    assert.match(await text('#ac-layer'),/YL-2027.pdf/);assert.match(await text('#ac-layer'),/补充信用额度确认件/);
+    await f('limit').fill('2000');await click('save');await go();
+    const row=p.locator('tbody tr').filter({hasText:'华北医疗'}).filter({hasText:'CNY'});
+    assert.match(await row.innerText(),/现结 · 月结待复核/);
+    await row.getByText('详情').click();await p.waitForSelector('[data-ac=review]');
+    await shot('05-pending');await click('review');await click('approve');assert.match(await text(),/可用额度 2,000/);
+    await go(original);await p.waitForSelector('.ao-summary');assert.match(await text('#air-orders-app'),/购票委托 YL-17/);
+    assert.doesNotMatch(await text('#air-orders-app'),/YL-2027/);
+    console.log('退回补充保留原附件和零额度，待复核期间仍使用现结。新约定通过后旧单保持原资料');
+    await go();await click('new');await f('source').selectOption('直接委托');
+    await f('name').fill('华北医疗集团');await f('unit').fill('OTHER-ID');
+    assert.equal(await f('name').inputValue(),'华北医疗集团');assert.match(await text('#ac-layer'),/有同名单位/);
+    await click('reuse');assert.match(await text('#ac-layer'),/查看已有客户/);await p.getByRole('button',{name:'取消',exact:true}).click();
+    await pick('分销中心');
+    assert.equal(await f('source').inputValue(),'同行分销');assert.equal(await f('ref').inputValue(),'FX-002');await p.keyboard.press('Escape');
+    await pick('FX-');assert.equal(await f('ref').inputValue(),'');assert.equal(await f('terms').count(),0);
+    await f('ref').selectOption('FX-002');assert.equal(await f('contact').inputValue(),'赵明');
+    await p.keyboard.press('Escape');
+    await p.setViewportSize({width:768,height:760});await pick('FX-001');
+    assert.equal(await f('source').inputValue(),'同行分销');assert.equal(await f('terms').inputValue(),'现结');
+    await f('terms').selectOption('月结');await f('contract').fill('FX-17');await p.locator('.ac-opening summary').click();
+    await f('used').fill('300');await f('overdue').fill('100');await f('limit').fill('3600');
+    assert.ok(await p.evaluate(()=>[document.documentElement,document.querySelector('#ac-layer .modal-body')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    await click('propose');await pending();await click('review');await click('approve');
+    assert.match(await text(),/可用额度 3,300/);assert.match(await text(),/FX-17/);
+    console.log('同名可核编号并改用原资料。分销单位另定购票约定，窄屏直接提交月结复核，3,600 减期初占用 300 后可用 3,300');
+    assert.deepEqual(errors,[]);
+  }catch(err){console.error(p.url(),errors,(await text('body')).slice(-350));await shot('failure');throw err;}
+  finally{await p.close();}
+}
+(async()=>{const browser=await chromium.launch({channel:'chrome'});try{await run(browser);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

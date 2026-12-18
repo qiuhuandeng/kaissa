@@ -9,7 +9,20 @@ test('已收齐节点不能再申请，超节点余额不产生新申请',()=>{c
 test('待复核节点认款占用余额，确认不会重复计入',()=>{const d=setup(),o=order(d),r=F.register(d,{company:F.company,customer:o.customer,payer:o.customer,currency:'CNY',date:F.today(),amount:4000,ref:'PENDING',proof:'回单'},'superadmin'),c=F.claim(d,r.id,{lines:[{orderId:o.id,nodeKey:'deposit-2',amount:4000}]},'superadmin');assert.equal(plan(d).rows[1].pending,4000);assert.equal(plan(d).rows[1].available,16000);F.reviewClaim(d,c.id,true,'确认','superadmin');assert.equal(plan(d).rows[1].paid,14000);assert.equal(plan(d).rows[1].pending,0);assert.equal(plan(d).rows[1].available,16000);});
 test('历史已收未对应节点不自行按先后分配，订单余额仍保留',()=>{const d=setup();order(d).received=2000;const p=plan(d);assert.equal(p.unassigned,2000);assert.equal(p.remaining,49000);assert.ok(p.rows.every(n=>n.state==='待核归属'&&n.available===0));assert.throws(()=>create(d,[order(d).id],['deposit-2']),/归属待核/);});
 test('缺到期日与客户账期不使用出发日推算，草稿取消不进入清单',()=>{const d=F.seed(),o=d.orders[0];Object.assign(o,{terms:'账期',legs:[{date:'2026-12-01'}],billingPeriod:'2026-99',dueDate:''});const n=F.receivablePlan(d,o).rows[0];assert.equal(n.date,'');assert.equal(n.period,'');assert.equal(n.category,'月结客户');o.state='已取消';d.orders[1].state='草稿';assert.ok(F.receivables(d).every(r=>![o.id,d.orders[1].id].includes(r.orderId)));});
-test('月结同客户多单合并回款分别减少欠款，账期保留到申请',()=>{const d=setup(),ids=['HFYSDEMO-MONTH01','HFYSDEMO-MONTH02'],p=create(d,ids,['balance','balance']);assert.deepEqual(p.lines.map(l=>l.amount),[5000,6000]);assert.ok(p.lines.every(l=>l.billingPeriod===F.today().slice(0,7)));pay(d,p,[5000,2000]);assert.deepEqual(ids.map(id=>F.receivablePlan(d,F.get(d,'orders',id)).remaining),[0,4000]);assert.equal(p.received,7000);});
+test('月结同客户多单须先确认，按原账期请收后逐单分配',()=>{
+ const A=require('../shared/air-bills-model'),B=require('../shared/air-business-model'),M=require('../shared/air-orders-model');
+ const d=setup(),ids=['HFYSDEMO-MONTH01','HFYSDEMO-MONTH02'],db=B.seed(),data=M.seed();
+ assert.throws(()=>create(d,ids,['balance','balance']),/客户账单/);
+ A.examples(d,db,data);const b=A.refresh(d,db,data).bills.find(b=>b.contract==='YH-MONTH-01');
+ A.issue(d,b);A.confirm(d,b,1,{by:'王经理',proof:'确认函'});
+ const p=A.collect(d,b);
+ assert.deepEqual(p.lines.map(l=>l.amount),[5000,6000]);assert.ok(p.lines.every(l=>l.billingPeriod===F.today().slice(0,7)));
+ const r=F.register(d,{company:p.company,currency:p.currency,accountId:p.collectionAccount.id,customer:p.customer,payer:p.customer,
+  amount:7000,date:F.today(),ref:'PAY',proof:'到账',collectionId:p.id},'superadmin');
+ const c=F.claim(d,r.id,{lines:ids.map((orderId,i)=>({orderId,amount:[5000,2000][i]}))},'ticket');
+ F.reviewClaim(d,c.id,true,'已核对','finance');
+ assert.deepEqual(ids.map(id=>F.receivablePlan(d,F.get(d,'orders',id)).remaining),[0,4000]);assert.equal(p.received,7000);
+});
 test('公账到账认款自动保留申请节点，登记本身不减少节点未收',()=>{const d=setup(),o=order(d),p=create(d,[o.id],['deposit-2'],[20000],'公账转账'),r=F.register(d,{company:F.company,customer:o.customer,payer:o.customer,currency:'CNY',date:F.today(),amount:20000,ref:'PUBLIC',proof:'回单',accountId:'AF-CNY-01',collectionId:p.id},'superadmin');assert.equal(plan(d).rows[1].remaining,20000);F.handleReceipt(d,r.id,{customer:o.customer,mode:'认领订单',lines:[{orderId:o.id,amount:20000}]},'superadmin');assert.equal(plan(d).rows[1].state,'已收齐');assert.equal(d.claims.find(c=>c.receipt===r.id).lines[0].nodeKey,'deposit-2');});
 test('节点计划变化使旧申请失效，待查款继续保留查询状态',()=>{const d=setup(),p=create(d,[order(d).id],['deposit-2']);order(d).installments[1].date='2027-01-01';F.invalidateLinks(d);assert.equal(p.state,'已失效');const next=create(d,[order(d).id],['deposit-2']);F.payResult(d,next.id,{result:'结果待查',ref:'UNKNOWN'},'superadmin');order(d).installments[1].amount=29000;F.invalidateLinks(d);assert.equal(next.state,'结果待查');assert.equal(plan(d).valid,false);});
 test('节点之外的退款只标待核，不猜应该冲减哪个节点',()=>{const d=setup(),o=order(d),r=d.receipts.find(r=>r.id.includes(o.id)&&r.amount===10000),f=F.refund(d,{receipt:r.id,orderId:o.id,amount:1000,payee:r.payer,account:'原账户',basis:'售后退款'},'superadmin');F.review(d,'refunds',f.id,true,'确认','superadmin');F.execute(d,'refunds',f.id,{result:'成功',ref:'RETURN'},'superadmin');assert.equal(plan(d).unassigned,-1000);assert.equal(plan(d).paid,29000);assert.ok(plan(d).rows.every(r=>r.state==='待核归属'));});

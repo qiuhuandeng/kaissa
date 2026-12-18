@@ -7,6 +7,26 @@
     actionMenuScript.async = false;
     document.head.appendChild(actionMenuScript);
   }
+  // 本期收起包机项目及依赖该项目的办理入口。历史订单、收付和报表原数保留。
+  window.caesarAirCharterEnabled = false;
+  function deferredCharterDestination(url) {
+    if (window.caesarAirCharterEnabled) return null;
+    const { pathname, searchParams } = url;
+    if (/\/tour\/air-charter(s|-detail)\.html$/.test(pathname)) return new URL("resource-procurement-inventory.html?kind=air", url);
+    if (pathname.endsWith("/tour/air-order-edit.html") && searchParams.get("type") === "charter" && !searchParams.has("id")) {
+      return new URL("air-order-edit.html", url);
+    }
+    if (searchParams.get("business") === "aircharter") {
+      if (pathname.endsWith("/finance/air-settlement.html")) return new URL("air-settlement.html", url);
+      if (pathname.endsWith("/approval/approvals.html")) return new URL("approvals.html?view=todo", url);
+    }
+    return null;
+  }
+
+  function merchantDestination(url) {
+    return deferredCharterDestination(url) || reportDestination(url);
+  }
+
   const financeReportPages = {
     cashflow: ['cashflow-reports', '收付明细'],
     balances: ['balance-reports', '往来账龄'],
@@ -59,7 +79,7 @@
     }
     return url;
   }
-  const initialReportUrl = reportDestination(new URL(location.href));
+  const initialReportUrl = merchantDestination(new URL(location.href));
   if (initialReportUrl.href !== location.href) { location.replace(initialReportUrl.href); return; }
   const menu = [
     {
@@ -182,19 +202,22 @@
       title: "航服中心",
       icon: "plane",
       children: [
-        { title: "机票订单", href: "tour/air-orders.html" },
-        { title: "票务导入", href: "tour/air-import.html" },
-        { title: "退改处理", href: "tour/air-changes.html" },
-        { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
-        { title: "包机项目", href: "tour/air-charters.html", hidden: true },
         {
-          title: "航服财务",
+          title: "航服业务",
           children: [
-            { title: "收付款", href: "finance/air-funds.html" },
+            { title: "机票订单", href: "tour/air-orders.html" },
+            { title: "团队供票", href: "tour/air-teams.html" },
+            { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
+            { title: "出票核对", href: "tour/air-import.html" },
+            { title: "退改处理", href: "tour/air-changes.html" },
+          ],
+        },
+        {
+          title: "结算对账",
+          children: [
             { title: "业务结算", tabTitle: "航服结算", href: "finance/air-settlement.html" },
-            { title: "对账管理", href: "finance/air-reconciliation.html" },
-            { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose", hidden: true },
-            { title: "核算准备", href: "finance/finance-nc.html?business=airclose", hidden: true },
+            { title: "客户账单", href: "finance/air-bills.html" },
+            { title: "采购对账", href: "finance/air-reconciliation.html" },
           ],
         },
       ],
@@ -437,6 +460,16 @@
             { title: "发票管理", href: "finance/finance-invoice.html" },
           ],
         },
+        {
+          title: "航服财务",
+          children: [
+            { title: "收款与退款", href: "finance/air-funds.html" },
+            { title: "付款与预付", href: "finance/air-funds.html?tab=付款办理" },
+            { title: "银行对账", href: "finance/air-reconciliation.html?kind=银行流水" },
+            { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
+            { title: "凭证核对", href: "finance/finance-nc.html?business=airclose" },
+          ],
+        },
         { title: "NC推送", href: "finance/finance-nc.html" },
         { title: "收付款配置", href: "finance/finance-account-settings.html" },
       ],
@@ -518,6 +551,10 @@
       ],
     },
   ];
+  if (window.caesarAirCharterEnabled) {
+    const air = menu.find(item => item.title === "航服中心");
+    air.children.find(group => group.title === "航服业务").children.push({ title: "包机项目", href: "tour/air-charters.html" });
+  }
   const fullMenu = menu.slice();
 
   const icons = {
@@ -675,7 +712,7 @@
   });
 
   function routeKeyFromUrl(url) {
-    url = reportDestination(url);
+    url = merchantDestination(url);
     const normalizedPath = url.pathname.replace(/\/+/g, "/");
     const merchantMarker = "/merchant/";
     const markerIndex = normalizedPath.lastIndexOf(merchantMarker);
@@ -692,6 +729,9 @@
       const type = url.searchParams.get("type") || "poi";
       return "resource/resource-masterdata.html?type=" + (masterdataRouteKeys.has(type) ? type : "poi");
     }
+    if (file === "tour/supplier-reconciliation.html" && url.searchParams.get("air") === "1") return file + "?air=1";
+    if (file === "finance/air-funds.html" && ["付款办理", "平台预付"].includes(url.searchParams.get("tab"))) return file + "?tab=付款办理";
+    if (file === "finance/air-reconciliation.html" && url.searchParams.get("kind") === "银行流水") return file + "?kind=银行流水";
     if (["finance/finance-invoice.html", "finance/finance-nc.html"].includes(file) && url.searchParams.get("business") === "airclose") {
       return file + "?business=airclose";
     }
@@ -756,6 +796,7 @@
   }
 
   const pageOwners = {
+    "tour/supplier-reconciliation.html?air=1": { href: "finance/air-reconciliation.html", title: "外采对账" },
     "mice/project.html": { href: "mice/projects.html", title: "会奖项目详情", preserveQuery: true },
     "mice/subproject.html": { href: "mice/projects.html", title: "子项目详情", preserveQuery: true },
     "mice/tour.html": { href: "mice/tours.html", title: "会奖单团详情", preserveQuery: true },
@@ -812,6 +853,7 @@
     "tour/schedules-calendar.html": { href: "tour/schedules.html", title: "团期日历" },
     "tour/schedules-detail.html": { href: "tour/schedules.html", title: "团期详情" },
     "tour/schedules-detail.html?mice=1": { href: "tour/schedules.html?mice=1", title: "项目团详情" },
+    "tour/air-customers.html": { href: "finance/air-funds.html", title: "客户条款" },
     "tour/air-order-edit.html": { href: "tour/air-orders.html", title: new URLSearchParams(location.search).has("id") ? "编辑机票订单" : ({bsp:"新增散客票",team:"新增团队票",charter:"新增包机票"}[new URLSearchParams(location.search).get("type")] || "选择机票订单类型") },
     "tour/air-order-detail.html": { href: "tour/air-orders.html", title: "机票订单详情" },
     "tour/air-charter-detail.html": { href: "tour/air-charters.html", title: "包机项目详情" },
@@ -1319,14 +1361,17 @@
       const tabs = JSON.parse(localStorage.getItem(storageKey) || "[]");
       const archived = ['cruise/price-calendar.html','cruise/voyage-calendar.html','cruise/voyages.html','cruise/procurement-receipts.html','cruise/inventory-transfers.html','cruise/inventory-locks.html','cruise/guest-preferences.html','member/partner-benefits.html','customer/list.html', 'customer/detail.html', 'customer/customers-detail.html', 'customer/member-rules.html', 'customer/member-rule-config.html', 'marketing/campaigns.html', 'marketing/campaign-edit.html', 'marketing/coupons.html', 'marketing/coupon-edit.html', 'marketing/issue-center.html', 'marketing/issue-detail.html', 'marketing/marketing-analysis.html', 'data/performance-reports-legacy.html', 'data/finance-dashboard-v2.html', 'data/finance-dashboard-v3.html', 'data/product-analysis.html', 'mice/billing.html'];
       const reportTitles = Object.fromEntries(menu.find(item => item.title === '数据中心').children.flatMap(group => group.children.map(item => [item.href, item.title])));
-      const centerTitles = {};
+      const centerTitles = {"tour/air-customers.html":"客户条款"};
       const collectCenterTitles = (items) => items.forEach(item => {
         if (item.href) centerTitles[item.href] = item.tabTitle || item.title;
         if (item.children) collectCenterTitles(item.children);
       });
       collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心", "航服中心"].includes(item.title)));
+      collectCenterTitles(menu.find(item => item.title === "财务").children.filter(item => item.title === "航服财务"));
       if (!Array.isArray(tabs)) return [];
-      const migrated = tabs.filter(tab => tab && typeof tab.href === 'string' && !archived.includes(tab.href.split('?')[0]) && !(tab.href.startsWith('tour/resource-procurement-inventory.html') && (new URLSearchParams(tab.href.split('?')[1] || '').get('kind') === 'train' || (new URLSearchParams(tab.href.split('?')[1] || '').get('contractNo') || '').startsWith('TRN')))).map(tab => {
+      const migrated = tabs.filter(tab => tab && typeof tab.href === 'string' &&
+        (window.caesarAirCharterEnabled || tab.title !== '新增包机票') &&
+        !deferredCharterDestination(new URL(tab.href, merchantBaseUrl)) && !archived.includes(tab.href.split('?')[0]) && !(tab.href.startsWith('tour/resource-procurement-inventory.html') && (new URLSearchParams(tab.href.split('?')[1] || '').get('kind') === 'train' || (new URLSearchParams(tab.href.split('?')[1] || '').get('contractNo') || '').startsWith('TRN')))).map(tab => {
         if (tab.href.split('?')[0] === 'marketing/coupon-rules.html') {
           const params = new URLSearchParams(tab.href.split('?')[1] || '');
           const template = params.get('template');
@@ -2077,6 +2122,20 @@
     initActionMenus(content);
     initLayerSemantics(content);
     initPjaxNavigation();
+    if (fileFromUrl(new URL(location.href)) === "finance/finance-nc.html?business=airclose") {
+      document.title = "凭证核对 - 凯撒旅游";
+    }
+    // 航服工作台保留检索条件，原业务处理完成后重新读取待办。
+    if (new URLSearchParams(location.search).get("fromAirWork") === "1") {
+      const back = document.createElement("a");
+      back.className = "link-primary";
+      back.id = "air-work-return";
+      back.textContent = "返回航服待办";
+      const params = new URLSearchParams(sessionStorage.getItem("air-work-return") || "");
+      params.set("business","air");
+      back.href = resolvedAppHref("dashboard.html") + "?" + params;
+      left.appendChild(back);
+    }
     requestAnimationFrame(() => window.caesarRefreshListSurfaces && window.caesarRefreshListSurfaces());
   }
 
@@ -2114,7 +2173,7 @@
     }
     const contractRoutes = ["sales/contracts.html", "sales/contract-prepare.html"];
     // These pages need a fresh source context and their ordered external dependencies.
-    const projectRoutes = ["tour/fulfillment-cost.html", "system/air-settings.html", "finance/finance-nc.html", "tour/air-charters.html", "tour/air-charter-detail.html", "finance/air-reconciliation.html", "finance/air-funds.html", "tour/air-changes.html", "finance/air-settlement.html", "approval/approvals.html", "tour/air-orders.html", "tour/air-order-edit.html", "tour/air-order-detail.html", "tour/air-import.html", "tour/product-custom-list.html", "tour/product-custom-detail.html", "tour/schedules.html?mice=1", "tour/schedules-detail.html?mice=1", "finance/finance-invoice.html"];
+    const projectRoutes = ["tour/air-customers.html", "tour/supplier-reconciliation.html?air=1", "finance/air-bills.html", "tour/air-teams.html", "finance/air-reconciliation.html?kind=银行流水", "finance/air-funds.html?tab=付款办理", "tour/fulfillment-cost.html", "system/air-settings.html", "finance/finance-nc.html", "tour/air-charters.html", "tour/air-charter-detail.html", "finance/air-reconciliation.html", "finance/air-funds.html", "tour/air-changes.html", "finance/air-settlement.html", "approval/approvals.html", "tour/air-orders.html", "tour/air-order-edit.html", "tour/air-order-detail.html", "tour/air-import.html", "tour/product-custom-list.html", "tour/product-custom-detail.html", "tour/schedules.html?mice=1", "tour/schedules-detail.html?mice=1", "finance/finance-invoice.html"];
     const currentProjectRoute = currentRouteUrl || new URL(window.location.href);
     const centerFiles = ["marketing/issue-create.html", "member/registered-users.html", "member/members.html", "member/member-detail.html", "member/level-rules.html", "member/level-tasks.html", "member/level-changes.html", "member/level-approvals.html", "member/point-rules.html", "member/behavior-tasks.html", "member/point-ledger.html", "member/point-dispatch.html", "member/shop-orders.html", "member/own-benefits.html", "member/partner-benefits.html", "member/charters.html", "marketing/activities.html", "marketing/activity-edit.html", "marketing/activity-detail.html", "marketing/activity-approvals.html", "marketing/activity-whitelist.html", "marketing/coupon-templates.html", "marketing/coupon-tiers.html", "marketing/coupon-rules.html", "marketing/coupon-issue.html", "marketing/coupon-ledger.html", "marketing/incentive-groups.html", "marketing/incentive-rules.html", "marketing/incentive-triggers.html", "marketing/incentive-payouts.html"];
     if(centerFiles.includes(fileFromUrl(target)) || centerFiles.includes(fileFromUrl(currentProjectRoute)) || fileFromUrl(target).startsWith("cruise/") || fileFromUrl(currentProjectRoute).startsWith("cruise/")){window.location.href=target.href;return;}
@@ -2135,6 +2194,13 @@
     loadPage(target, { push: true });
   }
 
+    // 资金和对账的两个菜单各用同一页面，切换时按新地址同步菜单和页签。
+    window.caesarSyncAirRoute = () => {
+      const next = new URL(location.href);
+      if (!/\/finance\/air-(funds|reconciliation)\.html$/.test(next.pathname)) return;
+      currentRouteUrl = next;
+      if (document.querySelector(".topbar-left")) syncNavActive(fileFromUrl(next));
+    };
     window.caesarNavigateTo = navigateTo;
     window.caesarLoadPage = loadPage;
     window.caesarRefreshListSurfaces = () => {
@@ -2148,14 +2214,19 @@
 
   async function loadPage(target, options) {
     const requested = target instanceof URL ? target : new URL(target, window.location.href);
-    const url = reportDestination(requested);
+    const url = merchantDestination(requested);
     // Schedule pages and the cruise product editor use page-specific styles and ordered dependencies.
     // Keep this in loadPage so links, page tabs, direct callers and history navigation all agree.
     const schedulePages = ["tour/schedules.html", "tour/schedules-detail.html"];
     const isCruiseProductEditor = route => fileFromUrl(route) === "product/product-cruise-edit.html"
       || (fileFromUrl(route) === "product/product-self-edit.html" && route.searchParams.get("type") === "cruise");
     const current = currentRouteUrl || new URL(window.location.href);
-    if (schedulePages.includes(fileFromUrl(url))
+    // Air invoice approval needs its agreement scripts before the inline approval code runs.
+    const airWorkspace = route => route.searchParams.get("business") === "airclose"
+      || route.searchParams.has("fromAirWork")
+      || route.searchParams.get("business") === "air" && /\/(dashboard|data\/[^/]+)\.html$/.test(route.pathname);
+    if (airWorkspace(url) || airWorkspace(current)
+      || schedulePages.includes(fileFromUrl(url))
       || schedulePages.includes(fileFromUrl(current))
       || isCruiseProductEditor(url) || isCruiseProductEditor(current)
       || url.searchParams.has("cruiseInternal") || current.searchParams.has("cruiseInternal")) {

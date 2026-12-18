@@ -105,7 +105,7 @@
     const visible = s => role === 'merchant' ? companies.includes(s.company) : s.supplier === supplier && s.state !== 'draft';
     function get(id) { const s=statements.find(x=>x.id===id); if(!s || !visible(s)) throw Error('无权查看或办理该对账单'); return s; }
     function requireState(s, allowed, expectedRole, revision) {
-      if(role!==expectedRole) throw Error('当前角色不能办理此操作');
+      if(role!==expectedRole&&!(context?.air&&expectedRole==='supplier'&&allowed.includes('pending'))) throw Error('当前角色不能办理此操作');
       if(!allowed.includes(s.state)) throw Error('当前状态不能重复办理，请刷新本单');
       if(revision!==undefined && s.revision!==revision) throw Error('对账版本已更新，请重新核对');
     }
@@ -229,7 +229,7 @@
       const old=id?get(id):null;
       if(old) requireState(old,['draft'],'merchant');
       const lines=validateDraft(data,id);
-      const s=old || {id:'DZ20260926'+String(serial++).padStart(3,'0'),revision:1,history:[],events:[]};
+      const s=old || {id:(context?.air?'HFGYDZ':'DZ20260926')+String(serial++).padStart(3,'0'),revision:1,history:[],events:[]};
       Object.assign(s,{company:data.company,supplier:data.supplier,agreement:data.agreement,currency:data.currency,start:data.start,end:data.end,remark:data.remark||'',lines,state:submit?'pending':'draft'});
       if(!old) statements.unshift(s);
       event(s,submit?'提交对账':'保存草稿');
@@ -299,6 +299,11 @@
       if(!String(data.reference||'').trim()||!agreements.validDate(data.date)||data.date>'2026-09-26'||data.date<'2026-09-25'||!data.file||!String(data.basis||'').trim())throw Error('请填写有效退款日期、交易号、材料和说明');
       if(!/\.(pdf|jpe?g|png)$/i.test(data.file))throw Error('请选择PDF或图片材料');
       f.submissions.push({...clone(data),actor:s.supplier+'财务人员'});f.status='待采购公司核对到账';event(s,'提交退款凭据 → '+s.company+'资金岗');return clone(s);
+    }
+    if(context?.air){
+      sources.splice(0,sources.length,...clone(context.air.sources));
+      statements.splice(0,statements.length,...clone(context.air.statements));
+      serial=statements.length+1;
     }
     return { role, supplier, refundProof, purchases:()=>clone(purchases.filter(purchaseVisible)), purchase:id=>clone(purchase(id)), replyPurchase, acceptPurchase, confirmService, companies:(role==='merchant'?companies:[...new Set(sources.filter(l=>l.supplier===supplier).map(l=>l.company))]).slice(), list:()=>clone(statements.filter(visible)), get:id=>clone(get(id)), sources:()=>clone(sources.filter(l=>role==='merchant'?companies.includes(l.company):l.supplier===supplier)), availability:(id,editingId)=>availability(sources.find(x=>x.id===id),editingId), billAvailability, matchBill:(data,id)=>{const m=matchBill(data,id);return {id:m.target?.state==='draft'?'':m.target?.id||'',revision:m.target?.revision??null,existing:!!m.target};}, submitBill, reviewBill, returnBill, saveDraft, respond, resolve, voidDraft, invoice };
   }

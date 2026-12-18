@@ -4,7 +4,7 @@ function submit(x){B.saveChange(x.db,x.c,'superadmin',true);return x;}
 function approve(x){submit(x);B.review(x.db,'change',x.c.id,'通过','已核对业务','superadmin');B.review(x.db,'change',x.c.id,'通过','已核对金额','superadmin');return x;}
 function result(x,extra={}){B.recordBusiness(x.db,x.c,x.c.results.map(t=>({key:t.key,state:'成功',ref:'CONFIRM-001',...extra})),'superadmin');}
 const adm={scope:[],notice:'ADM-1018',airline:'中国国际航空',admDate:'2026-10-18',admReason:'税费差异',admAmount:200,handling:'航服自行承担'};
-test('六类主要操作及原有三类均可见',()=>assert.deepEqual(B.types,['退票','改签','升舱','联运差价','ADM','其他费用调整','资料更正','减员','加员']));
+test('六类主要操作、原有三类及整票废票均可见',()=>assert.deepEqual(B.types,['退票','改签','升舱','联运差价','ADM','其他费用调整','资料更正','减员','加员','废票']));
 test('升舱保留原票，不改航班，只对已确认航段改变舱位',()=>{const x=approve(setup('升舱')),old=JSON.stringify(x.o.tickets);result(x,{ticketMode:'保留原票号'});assert.equal(B.currentTicket(x.db,x.o,x.o.tickets[0]).changedCabin,'商务舱');assert.equal(B.currentTicket(x.db,x.o,x.o.tickets[0]).changedFlight,undefined);assert.equal(JSON.stringify(x.o.tickets),old);assert.equal(B.effect(x.db,x.o).sale,41100);assert.throws(()=>result(x),/重复办理/);});
 test('升舱换开新票保留原票关系',()=>{const x=approve(setup('升舱'));result(x,{ticketMode:'换开新票',newTicket:'9998123456789'});assert.equal(x.c.results[0].oldTicket,x.o.tickets[0].ticket);assert.equal(B.currentTicket(x.db,x.o,x.o.tickets[0]).ticket,'9998123456789');});
 test('联运差价只确认费用，无新票与航班要求',()=>{const x=approve(setup('联运差价'));result(x);assert.deepEqual(B.currentTicket(x.db,x.o,x.o.tickets[0]),x.o.tickets[0]);assert.equal(x.c.effective,true);assert.equal(B.effect(x.db,x.o).cost,40450);});

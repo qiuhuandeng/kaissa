@@ -44,8 +44,8 @@ test('成本核对后日报更正使旧确认失效，旧报价与确认记录�
 test('直接结算可看到日报差异，未核对不能靠暂估绕过',()=>{
  const {data,o,r}=existing();M.applyImport([r],data);const db=clean();B.ensureOrder(db,M.withDailyCosts(data,o));const s=B.createSettlement(db,[o.id],'superadmin');s.lines[0].confirmed=true;s.policy='estimate';s.note='暂估';assert.ok(B.issues(db,s).some(x=>x.includes('日报成本')));s.lines[0].dailyReviewed=true;s.lines[0].cost=1580;assert.ok(!B.issues(db,s).some(x=>x.includes('日报成本')));
 });
-test('外部同团也不能合并业务结算，内部同团可以',()=>{
- const db=B.seed();db.settlements=[];const ids=db.orders.slice(0,2).map(o=>o.id);assert.equal(B.createSettlement(db,ids).lines.length,2);db.settlements=[];db.orders[0].customerType=db.orders[1].customerType='企业';assert.throws(()=>B.createSettlement(db,ids),/外部客户/);assert.throws(()=>B.createSettlement(db,ids,'superadmin',false),/外部客户/);
+test('外部团队按同一客户和委托团合结，散客保留逐单',()=>{
+ const db=B.seed();db.settlements=[];const ids=db.orders.slice(0,2).map(o=>o.id);assert.equal(B.createSettlement(db,ids).lines.length,2);db.settlements=[];db.orders[0].customerType=db.orders[1].customerType='企业';assert.equal(B.createSettlement(db,ids).unit,'外部委托团');db.settlements=[];db.orders[0].type=db.orders[1].type='BSP散票';assert.throws(()=>B.createSettlement(db,ids),/散客逐单/);
 });
 test('营业日按出票日期提示跨日及重复批次，不按出发日期判断',()=>{
  const r=row(),meta={dailyDate:r.issuedDate,account:'BSP',currency:'CNY'},data={batches:[{id:'B1',mode:'日报',...meta}]};const v=F.dailyRange(meta,[r,{...r,issuedDate:'2026-10-22'},{...r,issuedDate:''}],data);assert.equal(v.outside,1);assert.equal(v.missing,1);assert.deepEqual(v.prior,['B1']);assert.match(v.text,/00:00/);

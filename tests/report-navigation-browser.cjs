@@ -8,14 +8,14 @@ const reports = [
   ['monthly-profit-reports', '月度损益', '[data-monthly-profit]'],
   ['order-report-details', '订单明细', '[data-report-page="orders"]'],
   ['return-report-details', '回团明细', '[data-report-page="returns"]'],
-  ['cashflow-reports', '收付明细', '[data-cf-main]'],
-  ['balance-reports', '往来账龄', '[data-ba-main]'],
-  ['prepayment-reports', '预款余额', '#finance-prepayments'],
-  ['fund-reports', '资金分析', '#finance-funds'],
-  ['invoice-reports', '票款核对', '#finance-invoice-report'],
-  ['accounting-reports', '核算核对', '[data-accounting-confirmations]'],
+  ['cashflow-reports', '收付明细', '#finance-cashflow [data-fr-main]'],
+  ['balance-reports', '往来账龄', '#finance-ar-summary [data-fr-main]'],
+  ['prepayment-reports', '预款余额', '#finance-advance-balance'],
+  ['fund-reports', '资金分析', '#finance-fund-accounts'],
+  ['invoice-reports', '票款核对', '#finance-invoice-received'],
+  ['accounting-reports', '核算核对', '#finance-accounting-flows [data-fr-main]'],
   ['budget-targets', '任务预算', '[data-budget-targets]'],
-  ['report-management', '数据管理', '[data-report-management]']
+  ['report-management', '数据管理', '#report-check-summary [data-fr-main]']
 ];
 run('report-navigation', async ({ page, url, shot, download, passed }) => {
   await page.goto(url('merchant/data/performance-reports.html'));
@@ -29,23 +29,29 @@ run('report-navigation', async ({ page, url, shot, download, passed }) => {
     if (file === 'prepayment-reports' || file === 'fund-reports' || file === 'invoice-reports') {
       await page.reload();
       const report = page.locator(ready);
-      await report.locator('[name=dataset]').selectOption('demo');
+      // 资金和票款页打开即带演示数据，仍按当前筛选提交并核对实际结果。
+      await report.locator('form').waitFor();
       await report.locator('button[type=submit]').click();
       assert.equal(await report.locator('.cf-error:visible').count(), 0);
       assert(await report.locator('[data-fr-main] tbody tr').count() > 0);
     }
     passed('菜单直达 ' + title);
   }
-  assert.equal(await page.locator('.nav-secondary-panel a[data-route-href]').count(), 16);
+  // 逐项核定原十六页，保留后来独立增加的门店分润。
+  const routes=await page.locator('.nav-secondary-panel a[data-route-href]').evaluateAll(links=>links.map(a=>a.dataset.routeHref));
+  assert.deepEqual(routes.sort(),[...reports.map(([file])=>'data/'+file+'.html'),'data/store-profit-reports.html'].sort());
   assert.equal(await page.locator('[data-report-section=scenarios]').count(), 0);
-  await openReport(page, 'balance-reports'); await page.locator('[data-ba-main]').waitFor();
-  await openReport(page, 'invoice-reports'); await page.locator('#finance-invoice-report').waitFor();
+  await openReport(page, 'balance-reports'); await page.locator('#finance-ar-summary [data-fr-main]').waitFor();
+  // 两页在同一菜单分组，等往来账龄选中后直接点票款核对，避免展开过程中再次收起。
+  await page.locator('.nav-secondary-panel a.active[data-route-href="data/balance-reports.html"]').waitFor();
+  await page.locator('.nav-secondary-panel a[data-route-href="data/invoice-reports.html"]').click();
+  await page.locator('#finance-invoice-received').waitFor();
   let tabs = await page.evaluate(() => JSON.parse(localStorage.getItem('caesar-merchant-tabs')));
   assert(tabs.some(t => t.href === 'data/balance-reports.html' && t.title === '往来账龄'));
   assert(tabs.some(t => t.href === 'data/invoice-reports.html' && t.title === '票款核对'));
-  await page.goBack(); await page.locator('[data-ba-main]').waitFor();
-  await page.goForward(); await page.locator('#finance-invoice-report').waitFor();
-  await page.reload(); await page.locator('#finance-invoice-report').waitFor();
+  await page.goBack(); await page.locator('#finance-ar-summary [data-fr-main]').waitFor();
+  await page.goForward(); await page.locator('#finance-invoice-received').waitFor();
+  await page.reload(); await page.locator('#finance-invoice-received').waitFor();
   await shot('menus-desktop');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('menus-mobile');
@@ -65,9 +71,9 @@ run('report-navigation', async ({ page, url, shot, download, passed }) => {
   assert.equal(await page.locator('.nav-secondary-panel a[href*="finance-reports.html"]').count(), 0);
   passed('十二种历史主题与参数承接，资金池仍归财务办理');
   await page.goto(url('merchant/data/return-report-details.html?mode=flows'));
-  await page.locator('[data-accounting-confirmations]').waitFor();
+  await page.locator('#finance-accounting-flows [data-fr-main]').waitFor();
   assert.match(page.url(), /accounting-reports/);
-  assert.match(await page.locator('[aria-label="财务确认主表"] th').first().innerText(), /确认记录号/);
+  assert.match(await page.locator('#finance-accounting-flows [data-fr-main] th').first().innerText(), /确认记录号/);
   assert.equal(await page.locator('[data-rf-mode=completion]').count(), 0);
   await page.goto(url('merchant/data/report-management.html?section=scenarios'));
   await page.locator('[data-report-scenarios] [data-fr-main]').waitFor();
@@ -75,7 +81,7 @@ run('report-navigation', async ({ page, url, shot, download, passed }) => {
   passed('旧确认发生及验收场景入口承接');
   await page.goto(url('merchant/data/product-reports.html?section=resources'));
   const resources = page.locator('[data-resource-cost]');
-  await resources.locator('[name=dataset]').selectOption('demo');
+  await resources.locator('[data-fr-main]').waitFor();
   await resources.locator('[name=product]').fill('地中海邮轮');
   await resources.locator('button[type=submit]').click();
   assert.equal(await resources.locator('[data-fr-main] tbody tr').count(), 1);

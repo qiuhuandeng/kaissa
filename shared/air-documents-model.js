@@ -52,10 +52,19 @@ function syncSources(db,fd){const groups=new Map();for(const raw of db.confirmat
  }return fd;
 }
 function storeDocument(db,o,d,available){const refs=d.refs.map(k=>available.find(r=>r.key===k&&r.ticket&&r.state==='已出票')).filter(Boolean);if(!refs.length)throw Error('尚无可交付客票；请先保存出票结果');
- const own=owners(o,refs),previous=d.previous?db.documents.find(x=>x.id===d.previous&&x.orderId===o.id):null;
+ if(refs.length!==d.refs.length||new Set(d.refs).size!==refs.length)throw Error('客票已变化，请重新选择乘客与航段');
+ const check=M.ticketReview(o);
+ if(check.pending)throw Error(check.status+'，请先核对原单再交付');
+ const own=owners(o,refs),kind=d.kind||'航司行程资料';
+ const sameScope=x=>x.refs.length===refs.length&&refs.every(r=>x.refs.some(t=>t.key===r.key));
+ const prior=db.documents.filter(x=>x.orderId===o.id&&!x.replacedBy&&x.state==='已交付'&&x.kind===kind&&sameScope(x));
+ const previous=d.previous?db.documents.find(x=>x.id===d.previous&&x.orderId===o.id):
+   prior.find(x=>refs.some(r=>x.refs.some(t=>t.key===r.key&&t.ticket!==r.ticket)));
+ if(d.previous&&!previous)throw Error('原版本不存在，请核对来源订单');
+ if(previous&&(!sameScope(previous)||previous.kind!==kind))throw Error('替换版本需对应相同的乘客、航段及资料类型');
  // A replacement may change files, but cannot switch to another customer's audience.
  if(previous?.replacedBy)throw Error('该资料已有新版本，请选择最新版本');
- if(previous&&JSON.stringify([...previous.recipients].sort())!==JSON.stringify([...own.sources].sort()))throw Error('新版本的来源订单与原版本不同，请另存一份资料');
+ if(previous&&(own.ambiguous||own.mixed||JSON.stringify([...previous.recipients].sort())!==JSON.stringify([...own.sources].sort())))throw Error('新版本的来源订单与原版本不同，请另存一份资料');
  const result={id:id('HFWD'),orderId:o.id,kind:d.kind||'航司行程资料',refs:copy(refs),files:copy(d.files),recipients:own.sources,self:own.self,state:own.ambiguous||own.mixed?'待拆分核对':'已交付',created:new Date().toISOString(),version:previous?previous.version+1:1,series:previous?.series||id('FILE'),previous:previous?.id||'',note:d.note||'原始文件留存'};
  if(previous&&result.state==='已交付')previous.replacedBy=result.id;
  db.documents.unshift(result);return result;

@@ -76,6 +76,8 @@ test('同一管理员申请、批准、开票，也能办理采购收票及撤�
 test('同一管理员结算、内部费用接收及核算准备，可查看全部来源', () => {
   const b = B.seed(), s = b.settlements.find(s => s.id === 'HFJS20261017001');
   B.submitSettlement(b, s, role); B.review(b, 'settlement', s.id, '通过', '主管核对', role); B.review(b, 'settlement', s.id, '通过', '财务核对', role);
+  assert.equal(I.source(b,s.id).ready,false);
+  B.dispatch(b,s,{group:s.group,receiver:s.receiver,currency:s.currency,amount:s.versions.at(-1).totals.sale,result:'已送达'},role);
   const costs = I.seed(), src = I.source(b, s.id);
   assert.equal(I.decide(costs, b, s.id, src.stamp, '接收', '确认供票范围', role).amount, 81000);
   const rows = P.sources(b, C.seed()), source = rows.find(x => x.id === s.id), db = { records: [] }, periods = A.seed().periods;

@@ -7,7 +7,8 @@ test('三类供票共用项目但额度分别限定，引用不改变原项目',
  const retail=C.demo('余位散卖');assert.equal(retail.charterSupply.available,30);assert.deepEqual(C.quotaOptions(retail).map(q=>q.key),['public']);
  assert.equal(JSON.stringify(db),before);for(const o of [external,internal,retail])assert.deepEqual(M.validate(o),[]);
 });
-test('冬季项目15公共席与客户10份额席分开，内部满额不可引用',()=>{
+test('冬季项目15公共席与客户10份额席分开，内部满额不可引用',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-18T10:00:00+08:00')});
  const o=C.demo();C.selectProject(o,'CH20261212001');C.selectFlight(o,'CH1212');
  assert.deepEqual(C.quotaOptions(o).map(q=>q.available),[10,15]);
  C.init(o,'内部团队供票');C.selectGroup(o,'MD20261212001');assert.equal(o.people.length,1);assert.equal(o.charterSupply,null);
@@ -29,7 +30,8 @@ test('同名不同证件可以加入；同证件重复与资料冲突均不覆�
 test('主航段不可改写；额外联运按名单勾选，不套用主要订座',()=>{
  const o=C.demo();o.bookingPnr='HU1219';const l=M.additionalLeg('LX');Object.assign(l,{flight:'CA1511',from:'SHA',to:'PEK',date:'2026-12-18',supplier:'中国国际航空',carrier:'中国国际航空',people:[o.people[0].id]});o.legs.push(l);M.syncTickets(o);assert.equal(o.tickets.filter(t=>t.legId==='LX').length,1);assert.equal(o.tickets.find(t=>t.legId==='LX').pnr,'');assert.deepEqual(M.validate(o),[]);o.legs[0].date='2026-12-20';assert.match(M.validate(o).join(),/主航段/);
 });
-test('名单未齐按演示约定可确认供票，不能提前变为整单已出票',()=>{
+test('名单未齐按演示约定可确认供票，不能提前变为整单已出票',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-18T10:00:00+08:00')});
  const o=C.demo();M.submit(o,'superadmin');M.confirmOrder(o,'superadmin');assert.equal(o.state,'待出票');o.received=M.totals(o).sale;M.claim(o,'superadmin');M.accept(o,'superadmin');M.record(o,o.tickets.map((t,i)=>({...t,state:'已出票',ticket:String(8800000000000+i),pnr:'HU1219',airlineNo:'HU-1219'})),'superadmin');assert.equal(o.state,'出票中');
  const unknown=C.demo();delete unknown.charterSupply.terms.partialRoster;M.submit(unknown,'superadmin');assert.throws(()=>M.confirmOrder(unknown,'superadmin'),/分批交名单/);
 });

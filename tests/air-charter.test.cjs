@@ -7,8 +7,15 @@ function settle(p){C.submitSettlement(p,{period:'2026-10',note:'项目核单 CHJ
 test('160座三渠道共同占用：已售131、公共15、份额未售14',()=>{const {p}=setup();const t=C.totals(p);assert.deepEqual([t.qty,t.sold,t.public,t.unbooked,t.unsold,t.empty],[160,131,15,14,29,null]);});
 test('完整成本640000与销售670000得30000，不二次扣空位',()=>{const {ended}=setup(),t=C.totals(ended);assert.deepEqual([t.sale,t.fixed,t.other,t.cost,t.profit,t.empty],[670000,640000,0,640000,30000,29]);});
 test('缺其他成本核对不假设为零',()=>{const {p}=setup();p.zeroCostBasis='';assert.equal(C.totals(p).other,null);assert.equal(C.totals(p).profit,null);C.zeroCosts(p,'无其他费用核对','owner');assert.equal(C.totals(p).profit,30000);});
-test('达到安全线不自动启动或占座',()=>{const {prep}=setup();C.saveIntention(prep,{customer:'华远同行',channel:'纯票分销',qty:80,confirmed:80,price:5000,validUntil:'2027-01-01',basis:'确认书'},'owner');assert.equal(C.intentionStats(prep,today).confirmed,160);assert.equal(prep.state,'筹备中');assert.equal(prep.allocations.length,0);assert.equal(prep.review,null);});
-test('过期意向不计有效确认，确认量不得大于意向量',()=>{const {prep}=setup();prep.intentions[0].validUntil='2026-01-01';assert.equal(C.intentionStats(prep,today).confirmed,0);assert.throws(()=>C.saveIntention(prep,{qty:5,confirmed:6,channel:'纯票分销'},'owner'),/超过/);});
+test('两班均达到参考量也不自动启动或占座',()=>{
+ const {prep}=setup();prep.intentions=[];
+ for(const f of prep.flights)C.saveCommitment(prep,{flight:f.id,customer:'华远同行',channel:'纯票分销',confirmed:80,price:5000,validUntil:'2027-01-01',basis:'确认书',responsibility:'按约分担'},'owner');
+ assert.equal(C.coverage(prep,today).covered,160);assert.equal(prep.state,'筹备中');assert.equal(prep.allocations.length,0);assert.equal(prep.review,null);
+});
+test('过期承诺不计覆盖，承诺量仅接受正整数',()=>{
+ const {prep}=setup();assert.equal(C.coverage(prep,'2027-01-21').covered,0);
+ assert.throws(()=>C.saveCommitment(prep,{...prep.intentions[1],confirmed:-2},'owner'),/正整数/);
+});
 test('启动资料不齐和缺风险说明阻断',()=>{const {prep}=setup();assert.throws(()=>C.submitStart(prep,'','owner',today),/风险说明/);prep.agreementBasis='';assert.throws(()=>C.submitStart(prep,'批准依据','owner',today),/协议/);});
 test('两航次80+80，主管审批后生效但不实际付款',()=>{const {prep}=setup();C.submitStart(prep,'未达安全线风险已核 AP-01','owner',today);assert.equal(prep.state,'筹备中');assert.throws(()=>C.review(prep,'通过','确认','owner'),/岗位/);C.review(prep,'通过','批准本项目风险','supervisor');assert.equal(prep.state,'执行中');assert.equal(C.totals(prep).qty,160);assert.equal(C.totals(prep).paid,0);});
 test('启动审批冻结资料，退回补充可继续',()=>{const {prep}=setup();C.submitStart(prep,'风险依据','owner',today);assert.throws(()=>C.saveAgreement(prep,{airline:'海南航空',agreement:'另一份',basis:'签署'},'owner'),/已提交/);C.review(prep,'退回','补供应确认','supervisor');assert.equal(prep.state,'筹备中');assert.equal(prep.review,null);});
