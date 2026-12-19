@@ -39,7 +39,12 @@
   }
   function download(name,content,type='text/csv;charset=utf-8'){const href=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=href;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(href),5000);}
   const actions={};document.addEventListener('click',e=>{const b=e.target.closest('[data-mice-action]');if(!b)return;const fn=actions[b.dataset.miceAction];if(fn){e.preventDefault();fn(b.dataset,b);}});
-  function ready(fn){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fn);else fn();}
+  // 菜单切换时文档已经就绪，项目团仍须等待本页后续的 MiceAccess 等脚本。
+  function ready(fn){
+    if(document.readyState==='loading'||document.currentScript?.closest('.content[aria-busy="true"]')){
+      document.addEventListener('DOMContentLoaded',fn,{once:true});
+    }else fn();
+  }
   function mount(title){let main=document.getElementById('mice-app');if(!main){main=document.createElement('main');main.id='mice-app';main.className='mice-workspace';const content=document.querySelector('.content')||document.body;content.prepend(main);}document.title=title+' - 凯撒旅游';return main;}
   function pageHead(title,buttons='',back=''){return '<section class="'+(back?'page-workbar':'list-page-head')+'"><div class="page-title-row">'+(back?'<a class="page-back-link" href="'+esc(back)+'">返回</a>':'')+'<h1 class="page-title">'+esc(title)+'</h1></div><div class="btn-group">'+buttons+'</div></section>';}
   function tabs(items,active,action='tab'){return '<div class="mice-tabs tab-bar" role="tablist">'+items.map(([id,label])=>'<button type="button" role="tab" aria-selected="'+(active===id)+'" class="mice-tab tab-item '+(active===id?'active':'')+'" data-mice-action="'+esc(action)+'" data-id="'+id+'">'+esc(label)+'</button>').join('')+'</div>';}

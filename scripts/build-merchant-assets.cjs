@@ -32,9 +32,11 @@ const shell = ['action-menus.js','demo-config.js','cruise-purchase-model.js','cr
   'vendor/jszip-3.10.1.min.js','vendor/pdfjs-5.7.284-text.min.js','vendor/echarts-6.0.0.min.js'];
 const manifest = Object.fromEntries(shell.map(file => [file, version(file)]));
 const nav = read('nav-merchant.js');
-if (!nav.includes('const shellAssets = {};')) throw Error('缺少导航资源表');
-assets.set('nav-merchant.js', emit('nav-merchant.js',
-  nav.replace('const shellAssets = {};', 'const shellAssets = ' + JSON.stringify(manifest) + ';')));
+if (!nav.includes('const shellAssets = {};') || !nav.includes('const routeIndex = null;')) throw Error('缺少导航资源表');
+// 导航本身的版本最后生成，避免页面与资源清单循环引用。
+const navToken = '__KAISSA_SHELL__.js';
+assets.set('nav-merchant.js', navToken);
+const resourceIds = new Map(), routes = {}, pages = new Map();
 
 // 按原 @import 顺序合并模块样式。匹配页面和业务脚本中的实际组件，未知样式默认保留。
 const modules = {
@@ -68,8 +70,25 @@ assets.set('style.css', emit('style.css', core));
 const groups = [
   ['air-common', 'air-list-ui air-template-model air-orders-model air-business-model'],
   ['air-bills', 'air-customers-model air-bills-model air-bills-ui'],
-  ['air-reconciliation-input', 'air-charter-model air-inventory-model air-payables-model air-orders-excel air-documents-model air-import-flow-model air-internal-cost-model'],
-  ['air-reconciliation-view', 'air-reconciliation-sources supplier-company-agreements supplier-reconciliation-model air-close-model air-supplier-bill-scope air-supplier-reconciliation supplier-reconciliation air-reconciliation-ui']
+  ['air-supply', 'air-charter-model air-inventory-model air-close-model'],
+  ['air-document-data', 'air-documents-model air-import-flow-model air-reconciliation-model'],
+  ['air-reconciliation-view', 'air-payables-model air-internal-cost-model air-orders-excel air-reconciliation-sources supplier-company-agreements supplier-reconciliation-model air-supplier-bill-scope air-supplier-reconciliation supplier-reconciliation air-reconciliation-ui'],
+  ['air-order-tools', 'air-ticket-entry-model air-ticket-entry-ui air-issuance-ui'],
+  ['air-retail', 'air-retail-model air-retail-ui'],
+  ['air-client-data', 'air-customers-model supplier-company-view enterprise-profiles'],
+  ['air-customer-tools', 'air-agreements-model air-customer-entry'],
+  ['air-order-source', 'air-charter-order-model air-source-demand-model'],
+  ['air-order-list', 'air-team-order-roster air-orders-ui'],
+  ['air-change-funds', 'air-change-funds-model air-change-funds-ui'],
+  ['approval-contracts', 'contract-channel contract-workflow-model contract-approval'],
+  ['approval-organization', 'approval-org-data approval-org-workflow org-admin-ui approval-org-workflow-ui approval-config-model'],
+  ['mice-work-data', 'mice-prototype-model mice-tax-model mice-work-model mice-prototype-data'],
+  ['mice-approval-tools', 'mice-tax-ui mice-files mice-agreements mice-tax-summary mice-approval mice-changes'],
+  ['cruise-schedule-tools', 'cruise-sales-supply cruise-supply cruise-schedule-addons cruise-batch-supply cruise-roster cruise-room-model cruise-schedule-view'],
+  ['mice-overview', 'mice-prototype-model mice-tax-model mice-prototype-data'],
+  ['mice-summary', 'mice-business-summary-model mice-business-summary-ui'],
+  ['member-marketing-base', 'member-marketing-model member-marketing-catalog'],
+  ['member-marketing-pages', 'member-marketing-ui member-marketing-views member-marketing-actions']
 ].map(([name, list]) => {
   const files = list.split(' ').map(key => key + '.js');
   const scripts = files.map(read);
@@ -80,7 +99,6 @@ const groups = [
 });
 
 const sourceTag = /<(?:link|script)\b[^>]*?\b(?:href|src)="((?:\.\.\/)+shared\/)([\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"[^>]*>/g;
-let pages = 0;
 const combinations = new Map();
 for (const name of fs.readdirSync(path.join(root,'merchant'), {recursive:true})) {
   if (!name.endsWith('.html')) continue;
@@ -100,6 +118,12 @@ for (const name of fs.readdirSync(path.join(root,'merchant'), {recursive:true}))
   if (css && !combinations.has(css)) combinations.set(css, emit('modules.css', css));
 
   for (const {match, script} of groups) html = html.replace(match, script);
+  // 航服列表的相邻样式原本是十余次小文件请求。合并后仍在 shared 下解析相对地址。
+  html = html.replace(/(?:<link rel="stylesheet" href="\.\.\/\.\.\/shared\/air-[\w-]+\.css(?:\?v=[^"]+)?">\s*){3,}/g, tags => {
+    const css = [...tags.matchAll(/shared\/(air-[\w-]+\.css)/g)].map(m=>read(m[1])).join('\n');
+    if (/@import\b/.test(css)) return tags;
+    return '<link rel="stylesheet" href="../../shared/' + emit('air-page.css',css) + '">';
+  });
   html = html.replace(sourceTag, (tag, prefix, resource) => {
     if (resource.startsWith('_v')) return tag;
     const link = tag.replace(/((?:\.\.\/)+shared\/)[^"]+"/, prefix + version(resource) + '"');
@@ -107,7 +131,22 @@ for (const name of fs.readdirSync(path.join(root,'merchant'), {recursive:true}))
     const before = css ? '<link rel="stylesheet" data-merchant-module href="' + prefix + combinations.get(css) + '">' : '';
     return before + link.replace('<link ', '<link data-merchant-core ');
   });
-  fs.writeFileSync(file, html);
-  pages++;
+  // 只收录站内静态文件。索引仅供提前下载，实际执行仍以目标 HTML 的顺序和属性为准。
+  const ids = new Set();
+  for (const tag of html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"?]+\.(?:js|css))"[^>]*>/g)) {
+    if (tag[1].endsWith(navToken) || tag[0].includes('data-merchant-core')) continue;
+    const relative = path.relative(path.join(output,'shared'), path.resolve(path.dirname(file),tag[1])).replaceAll('\\','/');
+    if (!/^(?:vendor\/)?_v[0-9a-f]{16}-/.test(relative)) continue;
+    if (!resourceIds.has(relative)) resourceIds.set(relative,resourceIds.size);
+    ids.add(resourceIds.get(relative));
+  }
+  routes[name.replaceAll('\\','/')] = [...ids];
+  pages.set(file,html);
 }
-console.log('商户页面', pages, '共享文件', assets.size, '模块样式组合', combinations.size);
+const index = {files:[...resourceIds.keys()],routes};
+const shellScript = nav
+  .replace('const shellAssets = {};', () => 'const shellAssets = ' + JSON.stringify(manifest) + ';')
+  .replace('const routeIndex = null;', () => 'const routeIndex = ' + JSON.stringify(index) + ';');
+const navFile = emit('nav-merchant.js',shellScript);
+for (const [file,html] of pages) fs.writeFileSync(file,html.replaceAll(navToken,navFile));
+console.log('商户页面', pages.size, '共享文件', assets.size, '模块样式组合', combinations.size);

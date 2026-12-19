@@ -34,12 +34,29 @@ assert.ok(checked.size > 300);
 console.log('PASS 发布文件内容版本、缓存规则及按需依赖', checked.size);
 const requests = [];
 let failZip = true;
-const server = http.createServer((req,res) => {
+let failOnce, held;
+function holdResource(suffix) {
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  held = {suffix,gate,started};
+  return {started:started.promise, release:()=>gate.resolve()};
+}
+const server = http.createServer(async (req,res) => {
   const name = decodeURIComponent(new URL(req.url,'http://local/').pathname);
   if (name === '/favicon.ico') return res.writeHead(204).end();
   const file = path.resolve(root,'.'+name);
   if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
   requests.push(name);
+  if (held && name.endsWith(held.suffix)) {
+    const wait = held;
+    held = null;
+    wait.started.resolve();
+    await wait.gate.promise;
+  }
+  if (failOnce && name.includes(failOnce)) {
+    failOnce = null;
+    return res.writeHead(503).end();
+  }
   if (failZip && name.includes('-jszip-')) {
     failZip = false;
     return res.writeHead(503).end();
@@ -48,6 +65,145 @@ const server = http.createServer((req,res) => {
   res.writeHead(200,{'Content-Type':mime[path.extname(file)] || 'application/octet-stream','Cache-Control':policy(name)});
   fs.createReadStream(file).pipe(res);
 });
+
+
+async function checkMenuEntry(browser,base) {
+  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const go = async href => {
+    await page.evaluate(url => window.caesarNavigateTo(url),base+href);
+    assert.equal(new URL(page.url()).pathname, '/merchant/'+href.split('?')[0]);
+    assert.equal(await page.locator('.route-error-panel,.caesar-toast-error').count(),0);
+    assert.deepEqual(errors,[]);
+  };
+  const click = selector => page.locator(selector).first().evaluate(button=>button.click());
+  const dialog = title => page.locator('[role=dialog]:visible,.drawer-modal:visible').filter({hasText:title}).first().waitFor();
+  await page.goto(base+'channel/commission_rules.html');
+  await page.waitForFunction(()=>!!window.CruisePaymentReminders);
+  const previewStart = requests.length;
+  const preview = page.waitForResponse(r=>r.url().endsWith('/merchant/product/products.html'));
+  await page.locator('.nav-primary-item[title="产品中心"]').click();
+  await (await preview).finished();
+  assert.deepEqual(requests.slice(previewStart),['/merchant/product/products.html']);
+  assert.ok(page.url().endsWith('channel/commission_rules.html'));
+  await page.locator('.nav-item[title="自营产品"]').click();
+  await page.waitForURL('**/product/products.html');
+  await page.locator('.content:not(.caesar-content-loading)').first().waitFor();
+  assert.equal(requests.slice(previewStart).filter(x=>x.endsWith('/product/products.html')).length,1);
+  console.log('PASS 展开一级菜单只预取一个模板，点击后复用');
+  const start = requests.length;
+  const count = text => requests.slice(start).filter(name=>name.includes(text)).length;
+  const views = {todo:43,mine:49,cc:8,overview:67};
+  const approval = 'approval/approvals.html';
+  // 阻塞 HTML 响应直到同页脚本已到服务器，避免按运行时长推断是否并行。
+  const hold = holdResource('/merchant/'+approval);
+  try {
+    const script = page.waitForResponse(r=>r.url().endsWith('-approval-contracts.js'));
+    const next = go(approval+'?view=todo');
+    await Promise.all([hold.started,script]);
+    assert.equal(await page.locator('#approvalHeadPanel').count(),0);
+    hold.release();
+    await next;
+  } finally { hold.release(); }
+  for (const [view,rows] of Object.entries(views)) {
+    if (view!=='todo') await go(approval+'?view='+view);
+    assert.equal(await page.locator('.content tbody tr').count(),rows);
+    assert.equal(await page.locator('#approvalHeadPanel a[href*="business=air"]').count(),4);
+  }
+  assert.equal(count('/approval/approvals.html'),1);
+  assert.equal(count('-air-'),0);
+  for (const [key,text] of [['air','票务退改'],['airfunds','申请依据'],['airrecon','对账方'],['airclose','票据类型']]) {
+    await click('#approvalHeadPanel a[href$="business='+key+'"]');
+    await page.waitForFunction(text=>document.querySelector('.content:not(.caesar-content-loading)')?.innerText.includes(text),text);
+    await go(approval+'?view=todo');
+  }
+  assert.equal(count('/approval/approvals.html'),1);
+  console.log('PASS 页面和脚本并行下载，普通审批四种列表共用模板，四个航服入口均可办理');
+
+  const before = requests.length;
+  await go('tour/schedules.html');
+  assert.equal(await page.locator('.content tbody tr').count(),20);
+  assert.ok(!requests.slice(before).some(file=>file.includes('-mice-')));
+  await go('tour/schedules.html?mice=1');
+  await page.locator('#mice-app.mice-activity-list tbody tr').first().waitFor();
+  assert.equal(count('/tour/schedules.html'),1);
+  await go('tour/schedules.html');
+  assert.equal(await page.locator('#mice-app').count(),0);
+  console.log('PASS 团期列表跳过会奖文件，同一地址进入项目团控并返回');
+
+  const orders = 'tour/air-orders.html', away = 'product/product-market.html';
+  await go(orders);
+  assert.equal(await page.locator('#air-orders-app tbody tr').count(),18);
+  for(const file of ['air-import-flow-ui','air-documents-ui','air-customers-ui','qrcode-generator','jszip-'])assert.equal(count('-'+file),0,file);
+  const daily = '[data-ati=open][data-id=daily]';
+  failOnce = '-air-import-flow-ui.js';
+  await click(daily);
+  await page.locator('#ao-error').filter({hasText:'加载失败'}).waitFor();
+  await click(daily);
+  await dialog('导入BSP日报');
+  await page.getByText('下一步：核对数据',{exact:true}).first().click();
+  await dialog('确认导入');
+  assert.equal(count('-air-import-flow-ui.js'),2);
+  await go(away);
+  await go(orders);
+  const doc = holdResource('-air-documents-ui.js');
+  try {
+    const request = page.waitForRequest(r=>r.url().endsWith('-air-documents-ui.js'));
+    await click('[data-ao=documents]');
+    await request;
+    await doc.started;
+    await go(away);
+    doc.release();
+    await page.waitForFunction(()=>!document.querySelector('.caesar-content-loading'));
+    assert.equal(await page.locator('[role=dialog]:visible').count(),0);
+  } finally { doc.release(); }
+  for(const [action,title] of [['documents','出票资料'],['issue','办理出票'],['start-change','核价与申请'],['collect-order','申请收款'],['work-base','新增客户条款']]) {
+    await go(orders);
+    await click('[data-ao="'+action+'"]');
+    await dialog(title);
+    await go(away);
+  }
+  await go(orders);
+  const download = page.waitForEvent('download');
+  await click('[data-ao=export-orders]');
+  assert.match((await download).suggestedFilename(),/\.xlsx$/);
+  await go('tour/air-teams.html');
+  assert.ok(await page.locator('#air-teams tbody tr').count()>0);
+  await go('finance/air-reconciliation.html');
+  assert.ok(await page.locator('#air-reconciliation-app tbody tr').count()>0);
+  for(const name of ['air-common','air-supply','air-client-data','air-order-source','air-document-data'])assert.equal(count('-'+name+'.js'),1,name);
+  console.log('PASS 机票订单导入失败重试、预览、切页取消、资料、出票、退改、收款、客户条款、导出和跨菜单复用');
+
+  await go('cruise/procurement-contracts.html');
+  assert.equal(count('-cruise-closeout-ui.js'),0);
+  await click('[data-cp=detail]');
+  await dialog('采购合同详情');
+  assert.equal(count('-cruise-closeout-ui.js'),1);
+  await go('cruise/procurement-orders.html');
+  await click('[data-ci=voyage-detail]');
+  await dialog('采购合同溯源');
+  await go('cruise/procurement-contracts.html?id=HT-YL-001');
+  await dialog('HT-YL-001');
+  console.log('PASS 邮轮合同首次查看详情才加载结算组件，航次和合同直达正常');
+
+  const payments = 'finance/finance-payment-management.html';
+  await go(payments);
+  await page.frameLocator('[data-pm-frame=payments]').locator('[data-payment-no]').first().waitFor();
+  assert.equal(count('/finance-payment-return.html'),0);
+  await page.locator('[data-pm-tab=payments]').press('End');
+  await page.waitForFunction(()=>document.querySelector('[data-pm-frame=returns]').contentDocument?.body?.innerText.trim());
+  await page.locator('[data-pm-tab=returns]').press('Home');
+  await page.locator('[data-pm-tab=returns]').click();
+  assert.equal(count('/finance-payment-return.html'),1);
+  await go(away);
+  await go(payments+'?view=returns');
+  assert.equal(await page.locator('[data-pm-frame=payments]').getAttribute('src'),null);
+  assert.deepEqual(errors,[]);
+  console.log('PASS 付款工作区只加载当前页，键盘切换、复用以及直接进入付款退回');
+  await page.close();
+}
 
 (async () => {
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -110,6 +266,7 @@ const server = http.createServer((req,res) => {
     assert.equal(count('-echarts-'),1);
     assert.deepEqual(errors,[]);
     console.log('PASS 会员图表首次展示才加载，关闭重开复用同一组件');
+    await checkMenuEntry(browser,base);
   } finally {
     await browser?.close();
     server.close();

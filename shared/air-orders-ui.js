@@ -854,12 +854,38 @@ function templatePreview(o){const carrier=root.querySelector('#ao-template-carri
 
  open('航司名单导出','<p class="at-export-note">演示模板，正式航司格式待确认。预览与下载使用同一份列设置。</p><div class="ao-grid"><label class="ao-field">航司<select id="ao-template-carrier">'+option(M.templates,carrier)+'</select></label><label class="ao-field">模板版本<select id="ao-template-version">'+option(config.templates.filter(t=>t.carrier===carrier).map(t=>[t.version,t.version+(t.state==='停用'?' · 已停用':'')]),version)+'</select></label></div>'+content,button('重新预览','template-preview',o.id)+(ready?button('下载名单包','template-download',o.id,true):''),page==='air-orders'&&!issueReturn?rosterReturn:null);activeOrder=o;layerDirty=false;issueRelatedBack(o);}
 function downloadBlob(name,blob){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);}
-const DOC=window.createAirDocumentViews?.({M,root,open,close,section,facts,toast,error,getData:()=>data,onReturn:mode=>page==='air-import'&&mode==='confirmation'?IV.list('供应商确认单'):render()});
-const TV=['air-orders','air-import'].includes(page)&&window.createAirTicketEntryViews?window.createAirTicketEntryViews({M,root,open,close,section,facts,esc,amount,toast,persist,error,getData:()=>data,dirty:v=>{dirty=v;},daily:()=>IV.start('日报'),onReturn:kind=>page==='air-orders'?list():IV.list(kind==='pdf'?'PDF账单':undefined)}):null;
-const IV=['air-import','air-orders'].includes(page)&&window.createAirImportViews?window.createAirImportViews({M,X,root,shell,head,open,close,confirm,section,facts,esc,amount,tag,line,persist,toast,error,getData:()=>data,prepare:batchPrepare,embedded:page==='air-orders',onReturn:list,intakeMenu:mode=>TV.menu(mode),openStatement:id=>TV.record(id),isLayerDirty:()=>layerDirty,dirty:v=>{dirty=v;},layerDirty:v=>{layerDirty=v;}}):null;
+const tools=window.caesarPageAssets;
+const createDocuments=()=>window.createAirDocumentViews?.({M,root,open,close,section,facts,toast,error,getData:()=>data,onReturn:mode=>page==='air-import'&&mode==='confirmation'?IV.list('供应商确认单'):render()});
+const TV=['air-orders','air-import'].includes(page)&&window.createAirTicketEntryViews?window.createAirTicketEntryViews({M,root,open,close,section,facts,esc,amount,toast,persist,error,getData:()=>data,dirty:v=>{dirty=v;},daily:()=>withImport(()=>IV.start('日报')),onReturn:kind=>page==='air-orders'?list():IV.list(kind==='pdf'?'PDF账单':undefined)}):null;
+const createImports=()=>['air-import','air-orders'].includes(page)&&window.createAirImportViews?window.createAirImportViews({M,X,root,shell,head,open,close,confirm,section,facts,esc,amount,tag,line,persist,toast,error,getData:()=>data,prepare:batchPrepare,embedded:page==='air-orders',onReturn:list,intakeMenu:mode=>TV.menu(mode),openStatement:id=>TV.record(id),isLayerDirty:()=>layerDirty,dirty:v=>{dirty=v;},layerDirty:v=>{layerDirty=v;}}):null;
+let DOC=tools?.has('documents')?null:createDocuments();
+let IV=tools?.has('ticketImport')?null:createImports();
+const actionAssets={
+  reprice:'change','start-change':'change','source-review':'change','identity-change':'change','cabin-change':'change',
+  documents:'documents',issue:'documents','query-result':'documents','buyer-terms':'customer',
+  'quick-new':'customer','work-base':'customer','work-price':'customer',
+  'collect-order':'qr','funds-collect':'qr','goto-import':'ticketImport'
+};
+async function ensureTool(key){
+  try{
+    return await tools.load(key,()=>{
+      const notice=root.querySelector('#ao-error');
+      if(notice?.textContent==='操作组件加载失败，请重试')notice.hidden=true;
+      if(key==='documents')DOC=createDocuments();
+      if(key==='ticketImport')IV=createImports();
+    });
+  }catch(e){
+    if(root.isConnected)error(e.message);
+    return false;
+  }
+}
+function withImport(fn){
+  if(!tools?.has('ticketImport'))return fn();
+  ensureTool('ticketImport').then(ok=>{if(ok)run(fn);});
+}
 const IS=window.createAirIssuanceViews({result:ticketResult,retailCheck:o=>V.check(o,true),M,root,esc,line,tag,open,find,toast,persist,section,facts,error,getData:()=>data,layerDirty:v=>{layerDirty=v;},refresh:()=>render(),documents:(o,back)=>DOC.openOrder(o,back),
  related:(kind,o,back)=>{issueReturn={id:o.id,back:()=>{issueReturn=null;back();}};kind==='roster'?workspace(o.id):templatePreview(o);},
- import:(o,back)=>{issueReturn=null;IV.start('票号回填',{orderId:o.id,onReturn:()=>{render();back();}});}
+ import:(o,back)=>withImport(()=>{issueReturn=null;IV.start('票号回填',{orderId:o.id,onReturn:()=>{render();back();}});})
 });
 function importList(){IV.list();}
 function reviewNote(o){
@@ -897,7 +923,12 @@ function batchComplete(id){
 window.addEventListener('air-business-updated',()=>{if(page==='air-order-detail')detail();});
 window.addEventListener('air-funds-updated',()=>{if(page==='air-order-detail')detail();else if(page==='air-orders')list();});
 function render(){if(page==='air-orders')list();else if(page==='air-order-edit')edit();else if(page==='air-order-detail')detail();else importList();}
-document.addEventListener('click',e=>{const b=e.target.closest('[data-ao]');if(!b)return;e.stopPropagation();const a=b.dataset.ao,id=b.dataset.id||'';run(()=>{if(a==='buyer-terms')return buyerTerms(id);if(teamRoster&&['roster-open','roster-template','roster-preview','roster-apply','roster-skip'].includes(a))return teamRoster.action(a,id);if(a.startsWith('charter-')){CV.action(a,id);return;}switch(a){
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-ao]');if(!b)return;
+  e.stopPropagation();
+  const a=b.dataset.ao,id=b.dataset.id||'',key=actionAssets[a];
+  if(key&&tools?.has(key)&&!await ensureTool(key))return;
+  run(()=>{if(a==='buyer-terms')return buyerTerms(id);if(teamRoster&&['roster-open','roster-template','roster-preview','roster-apply','roster-skip'].includes(a))return teamRoster.action(a,id);if(a.startsWith('charter-')){CV.action(a,id);return;}switch(a){
 case 'reprice':window.AirBusinessViews.startRepricing(find(id));break;
 case 'renew-limit':{
  const o=find(id),next=M.blank();R.prepare(next);

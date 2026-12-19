@@ -11,9 +11,18 @@
       host.innerHTML=tabs()+'<section class="pm-panel" role="tabpanel" data-pm-panel="payments"><iframe title="付款执行" data-pm-frame="payments"></iframe></section><section class="pm-panel" role="tabpanel" data-pm-panel="returns" hidden><iframe title="付款退回" data-pm-frame="returns"></iframe></section>';
       const frames={payments:host.querySelector('[data-pm-frame="payments"]'),returns:host.querySelector('[data-pm-frame="returns"]')};
       let view=params.get('view')==='returns'||params.has('returnNo')?'returns':'payments';
-      Object.entries(frames).forEach(([key,frame])=>{const q=new URLSearchParams(params);q.delete('view');q.set('embedded','payment');if(key!==view){['returnNo','paymentNo','applyNo','statementNo','revision'].forEach(k=>q.delete(k));}frame.src=(key==='returns'?'finance-payment-return.html':'finance-payment.html')+'?'+q;});
+      const initial=view;
+      function loadView(key){
+        const frame=frames[key];
+        if(frame.hasAttribute('src'))return;
+        const q=new URLSearchParams(params);
+        q.delete('view');
+        q.set('embedded','payment');
+        if(key!==initial)for(const field of ['returnNo','paymentNo','applyNo','statementNo','revision'])q.delete(field);
+        frame.src=new URL((key==='returns'?'finance-payment-return.html':'finance-payment.html')+'?'+q,location.href).href;
+      }
       const pending=[];let returnsReady=false;
-      function show(name){view=name;host.querySelectorAll('[data-pm-tab]').forEach(b=>{const on=b.dataset.pmTab===view;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});host.querySelectorAll('[data-pm-panel]').forEach(p=>p.hidden=p.dataset.pmPanel!==view);const q=new URLSearchParams(location.search);q.set('view',view);history.replaceState(null,'','?'+q);}
+      function show(name){loadView(name);view=name;host.querySelectorAll('[data-pm-tab]').forEach(b=>{const on=b.dataset.pmTab===view;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});host.querySelectorAll('[data-pm-panel]').forEach(p=>p.hidden=p.dataset.pmPanel!==view);const q=new URLSearchParams(location.search);q.set('view',view);history.replaceState(null,'','?'+q);}
       host.querySelector('.pm-tabs').addEventListener('click',e=>{const b=e.target.closest('[data-pm-tab]');if(b)show(b.dataset.pmTab);});
       host.querySelector('.pm-tabs').addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();show(e.key==='Home'?'payments':e.key==='End'?'returns':view==='payments'?'returns':'payments');host.querySelector('[data-pm-tab="'+view+'"]').focus();}});
       window.addEventListener('message',e=>{

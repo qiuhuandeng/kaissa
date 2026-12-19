@@ -436,7 +436,11 @@
       else if(a==='export')exportRows();
       else if(a==='create'){kind==='contracts'?newContract():newOrder();}
       else if(a==='edit'){kind==='contracts'?newContract(id):newOrder(id);}
-      else if(a==='detail')detail(id);
+      else if(a==='detail'){
+        const tools=window.caesarPageAssets;
+        if(tools?.has('cruiseDetail')&&!await tools.load('cruiseDetail'))return;
+        if(root.isConnected)detail(id);
+      }
       else if(a==='close')close();
       else if(a==='next'||a==='prev'){sync();step+=a==='next'?1:-1;wizard(true);}
       else if(a==='save'||a==='submit'){
