@@ -26,7 +26,7 @@ window.createTeamOrderRoster=function({root,get,open,button,esc,changed,error}){
         '<tr'+(p.reason?' data-problem':'')+'><td>'+esc(p.sourceRow)+'</td><td>'+esc(p.reason||'可导入')+'</td>'+C.importFields.map((k,j)=>
         '<td><input data-row="'+i+'" name="'+k+'" aria-label="'+p.sourceRow+' · '+C.importHeaders[j]+'" value="'+esc(p[k])+'"></td>').join('')+'</tr>').join('')+'</tbody></table></div>';
     open(batchId?'修正团队名单':'导入团队名单',select+'<p>'+esc(file)+'　可导入 '+count+' 人　待修正 '+(checked.length-count)+' 行</p>'+grid+
-      '<p class="ao-muted">新乘客追加到本单。待修正行随草稿保存，不计入乘客人数。</p>',
+      '<p class="ao-muted">新乘客追加到本单。待修正行随名单保存，不计入乘客人数。</p>',
       button('重新核对','roster-preview')+(checked.some(p=>p.reason==='证件重复')?button('排除重复并导入','roster-skip'):'')+
       button('确认导入','roster-apply','',true));
     root.querySelector('#ao-layer .drawer-modal').classList.add('ao-charter-import-drawer');
@@ -51,7 +51,7 @@ window.createTeamOrderRoster=function({root,get,open,button,esc,changed,error}){
     const {batch,added}=T.appendOrder(get(),rows,file,batchId,a==='roster-skip');
     changed();
     open('名单导入结果','<p>'+esc(batch.file)+'</p><p>本次新增 '+added+' 人　待修正 '+batch.pending.length+' 行　已排除 '+batch.excluded+' 行</p>'+
-      '<p class="ao-muted">本单共 '+get().people.length+' 人。请保存草稿或提交订单。</p>',
+      '<p class="ao-muted">本单共 '+get().people.length+' 人。'+(root.dataset.page==='air-orders'?'返回名单后点「保存名单」。':'请保存草稿或提交订单。')+'</p>',
       batch.pending.length?button('修正剩余行','roster-open',batch.id,true):'');
     root.querySelector('#ao-layer-footer [data-ao=close]').textContent='返回名单';
   }

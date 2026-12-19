@@ -77,6 +77,35 @@ function quotaRows(o,p,f){
  if(o.charterUse!=='内部团队供票'){const n=A.flightStats(p,f).public;rows.push({key:'public',label:'公共余位',qty:n,used:0,available:n,validUntil:f.date,condition:'以项目分销约定为准',scope:'本航次往返 '+f.cabin,customer:'公共余位'});}
  return rows;
 }
+// 只列出当前结算客户或团期可用的份额。打开航班安排不会登记项目成交。
+function seatChoices(o,qty,db=projects()){
+ const use=o.charterUse||(M.orderType(o)==='散客票'?'余位散卖':o.customerType==='内部'?'内部团队供票':'外部客户分销');
+ const request={...o,charterUse:use};
+ const result=[];
+ for(const p of activeProjects(request,db)){
+   if(p.currency!==o.currency)continue;
+   for(const f of activeFlights(request,p)){
+     if(!M.matchesSeatRoute(o,f))continue;
+     const scope={...request,charterProjectId:p.id,charterFlightId:f.id};
+     for(const q of quotaOptions(scope,db)){
+       if(q.available<Math.max(1,qty))continue;
+       if(o.charterProjectId===p.id&&o.charterFlightId===f.id&&o.charterQuota===q.key&&o.charterSupply?.allocationId===q.allocationId)continue;
+       result.push({use,project:p.id,flight:f.id,key:q.key,allocation:q.allocationId,
+         id:['charter',p.id,f.id,q.allocationId||q.key].join('/'),
+         label:['包机机位',f.from+'—'+f.to+' 往返',f.date+' 至 '+f.returnDate,f.out+'/'+f.back,q.label+' · 可用 '+q.available+' 席'].join(' · ')});
+     }
+   }
+ }
+ return result;
+}
+function useSeat(o,row,qty,db=projects()){
+ if(!project({...o,charterProjectId:row.project},db))throw Error('请重新选择可用的包机机位');
+ Object.assign(o,{charterVersion:1,charterUse:row.use,bookedSeats:qty,source:'包机协议',charterRosterSource:o.charterRosterSource||(o.teamIntake||o.retailSource||row.use==='内部团队供票'?'已有团队名单':'客户提供名单')});
+ selectProject(o,row.project,db);
+ selectFlight(o,row.flight,db);
+ selectQuota(o,row.key,db);
+ if(o.charterSupply.allocationId!==row.allocation||o.charterSupply.available<qty)throw Error('机位已变化，请重新选择本单可用的席位');
+}
 function applyProject(o,p){
  const extras=o.legs.filter(l=>l.additional);clearSupply(o);o.legs=extras;
  if(p)Object.assign(o,{charterProjectId:p.id,charterProject:p.name,agreement:p.agreement,supplier:p.airline,carrier:p.airline,currency:p.currency});
@@ -177,7 +206,7 @@ function errors(o){
  if(!o.customer)e.push('请选择结算客户');if(!o.operator)e.push('请选择经办人');if(!o.charterProjectId||!o.charterFlightId||!s)e.push('请选择包机航次及可用机位');
  if(!Number.isInteger(Number(o.bookedSeats))||n.qty<1)e.push('请填写本单订购席位');if(s&&n.qty>s.available)e.push('订购席位超过所选份额可用数量');if(n.excess)e.push('名单人数超过本单订购席位');
  if(o.charterUse==='内部团队供票'&&(!g||!o.sourceOrders?.length))e.push('请选择本次内部供票来源');
- if(!manual(o)){const expected=sales.filter(r=>o.sourceOrders?.includes(r.id)&&r.group===o.group).flatMap(r=>r.people.map(p=>r.id+'-'+p.id));if(expected.length!==o.people.length||o.people.some(p=>!expected.includes(p.id)))e.push('名单须与所选来源订单一致');}
+ if(!manual(o)&&!o.retailSource){const expected=sales.filter(r=>o.sourceOrders?.includes(r.id)&&r.group===o.group).flatMap(r=>r.people.map(p=>r.id+'-'+p.id));if(expected.length!==o.people.length||o.people.some(p=>!expected.includes(p.id)))e.push('名单须与所选来源订单一致');}
  if(s&&(s.projectId!==o.charterProjectId||s.flightId!==o.charterFlightId||s.currency!==o.currency||s.airline!==o.supplier))e.push('项目、航次、币种与供票来源不一致');
  if(s&&(s.main.length!==o.legs.filter(l=>l.charterMain).length||s.main.some(a=>!o.legs.some(b=>b.charterMain&&['id','flight','date','from','to','cabin'].every(k=>a[k]===b[k])))))e.push('包机主航段须与所选航次一致');
  o.legs.filter(l=>l.additional).forEach(l=>{if(!l.date||!l.flight||!M.airports[l.from]||!M.airports[l.to]||l.from===l.to||!l.carrier||!l.supplier)e.push('请补齐额外航段及供票来源');if(!o.people.some(p=>M.legHasPerson(l,p.id)))e.push('请在乘客名单勾选额外航段人员');});
@@ -218,5 +247,5 @@ function upgrade(o){
  if(p&&f)Object.assign(o,{charterProjectId:p.id,charterProject:p.name,charterFlightId:f.id,agreement:p.agreement,
   legs:old.legs.map(l=>({...l,charterMain:!l.additional}))});
 }
-return {fromProject,book,cancelBooking,uses,groups,sales,projects,activeProjects,activeFlights,availableGroups,checkBooking,project,flight,manual,init,clearQuote,clearSupply,quotaOptions,selectProject,selectFlight,selectQuota,selectGroup,selectOrders,quote,rosterStats,errors,confirmIssues,importHeaders,importFields,preview,applyImport,sampleRows,demo,upgrade};
+return {seatChoices,useSeat,fromProject,book,cancelBooking,uses,groups,sales,projects,activeProjects,activeFlights,availableGroups,checkBooking,project,flight,manual,init,clearQuote,clearSupply,quotaOptions,selectProject,selectFlight,selectQuota,selectGroup,selectOrders,quote,rosterStats,errors,confirmIssues,importHeaders,importFields,preview,applyImport,sampleRows,demo,upgrade};
 });

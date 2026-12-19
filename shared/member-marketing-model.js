@@ -81,6 +81,7 @@ s.publicClaims.forEach((r,i)=>{
 });
 return s;}
 const couponRuleFields=[
+  {group:'适用对象',key:'retailShared',label:'普通订单券可用于独立零售单',type:'boolean',value:false},
   {group:'适用对象',key:'businessAudience',label:'业务对象',type:'select',value:'personal',options:[['personal','个人客户'],['enterprise','企业客户指定个人'],['distributor','合作分销商指定个人'],['all','全部业务对象']]},
   {group:'适用日期',key:'dateBasis',label:'适用日期口径',type:'select',value:'booking',options:[['booking','按预订日期'],['departure','按出发日期']]},
   {group:'适用日期',key:'useStart',label:'适用开始日期',type:'date',value:''},
@@ -138,6 +139,7 @@ function migrateCouponRules(s){
 function couponValidUntil(s,w){const r=walletRulesFor(s,w);if(r.expiryPolicy!=='extend')return w.expires;if(w.campaignTerms?.expireWithActivity)return w.expires;const d=new Date(w.expires.slice(0,10)+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+r.extensionDays);return d.toISOString().slice(0,10);}
 function couponAllowsOrder(s,w,o){const r=walletRulesFor(s,w);return !!o&&(r.userScope==='any'||o.uid===w.uid||(r.userScope==='companion'&&(o.travelerUids||[]).includes(w.uid)));}
 function load(storage,examples=false){const raw=(storage||localStorage).getItem(KEY);if(!raw)return prepareAccounts(seed(),true);let state=JSON.parse(raw);
+ if(state.users?.includes(null))state.users=state.users.filter(Boolean);
  if(state.scheduleSets){
   const sets=state.scheduleSets;
   state=JSON.parse(raw,(_,v)=>v&&Number.isInteger(v.scheduleSetIndex)?sets[v.scheduleSetIndex].slice():v);
@@ -193,6 +195,33 @@ function prepareAccounts(s,examples){
   s.orders.push(o);s.wallet.push(w);s.couponFlows.push({id:'QL-HY-1022',time:o.created,type:'使用',name:w.name,coupon:w.id,uid:u.id,order,amount:500,points:0,product:300,channel:150,supplier:0,allocations:splitCouponAmount(500,w.useRules.allocations,o)});
   if(u.balance-u.frozen>=1000)spend(s,u.id,1000,'消耗抵扣',order);
  }
+ // 演示售后单只对应已审批整单退款。普通销售订单不会自动发起售后。
+ if(examples){
+  const base=s.orders.find(o=>o.id==='OD-HY-1022');
+  base.refundCase??={number:'RFD-HY-1022',approval:'APR-HY-1022',service:'SH-HY-1022',approved:8800,loss:600,status:'已通过',passengers:2};
+  if(!s.orders.some(o=>o.id==='OD-HY-1023')){
+   const u=s.users.find(x=>x.id==='KC202600004'),order='OD-HY-1023',v=s.templates.find(t=>t.type==='base');
+   const o={id:order,uid:u.id,name:'桂林山水5日',schedule:'HY-GL-1116',amount:3600,paid:3480,payable:3480,couponDiscount:120,pointsUsed:0,pointsDiscount:0,created:'2026-10-12 10:00',status:'待出行',returned:'',pointStatus:'待履约',channel:'直营',store:u.store,company:u.company,refund:0,
+    refundCase:{number:'RFD-HY-1023',approval:'APR-HY-1023',service:'SH-HY-1023',approved:3480,loss:0,status:'已通过',passengers:1}};
+   const w={id:'KQ-HY-1023',uid:u.id,name:'秋季直减券',template:v.id,tier:v.tiers[0].id,amount:120,status:'已使用',order,claimed:'2026-10-12',expires:'2026-11-30',points:0,terms:{...clone(v.tiers[0]),amount:120,pricing:{method:'fixed'}},useRules:normalizeCouponRules({refundPolicy:'restore',allocations:[{party:'product',percent:100}]})};
+   s.orders.push(o);s.wallet.push(w);s.couponFlows.push({id:'QL-HY-1023',time:o.created,type:'使用',name:w.name,coupon:w.id,uid:u.id,order,amount:120,points:0,product:120,channel:0,supplier:0,allocations:splitCouponAmount(120,w.useRules.allocations,o)});
+  }
+  // 两位游客仅退一位。下面三项已经过售后核定，不由退款执行人分配。
+  if(!s.orders.some(o=>o.id==='OD-HY-1024')){
+   const u=s.users.find(x=>x.id==='KC202600004'),order='OD-HY-1024',v=s.templates.find(t=>t.type==='base');
+   if(u?.member&&u.status==='正常'&&u.balance-u.frozen>=1000){
+    const useRules=normalizeCouponRules({allocations:[{party:'product',percent:60},{party:'channel',channel:'实际销售门店',percent:30},{party:'headquarters',percent:10}]});
+    const o={id:order,uid:u.id,name:'丽江亲子6日',schedule:'HY-LJ-1126',amount:10000,paid:9600,payable:9600,couponDiscount:300,pointsUsed:1000,pointsDiscount:100,created:'2026-10-15 09:00',status:'待出行',returned:'',pointStatus:'待履约',channel:'直营',store:u.store,company:u.company,refund:0,
+     refundCase:{number:'RFD-HY-1024',approval:'APR-HY-1024',service:'SH-HY-1024',approved:4500,loss:300,status:'已通过',passengers:2,
+      portion:{removed:1,cash:4800,points:500,coupons:[{id:'KQ-HY-1024',amount:150}]}}};
+    const w={id:'KQ-HY-1024',uid:u.id,name:'亲子出行满减券',template:v.id,tier:v.tiers[0].id,amount:300,status:'已使用',order,claimed:'2026-10-15',expires:'2026-11-30',points:0,terms:{...clone(v.tiers[0]),amount:300,pricing:{method:'fixed'}},useRules};
+    // 已保存的演示账户保留原余额，历史单的抵扣不再从当前可用积分中补扣。
+    if(!s.accountsUnified)spend(s,u.id,1000,'消耗抵扣',order);
+    s.orders.push(o);s.wallet.push(w);s.couponFlows.push({id:'QL-HY-1024',time:o.created,type:'使用',name:w.name,coupon:w.id,uid:u.id,order,amount:300,points:0,product:180,channel:90,supplier:0,allocations:splitCouponAmount(300,useRules.allocations,o)});
+   }
+  }
+ }
+ expireGifts(s);
  if(!s.accountsUnified){
    s.accountsUnified=true;
    for(const u of s.users){u.count=s.orders.filter(o=>o.uid===u.id).length;if(!u.count){u.company='';u.store='';}}
@@ -224,8 +253,9 @@ function audit(s,object,type,detail){s.logs.unshift({id:id(s,'LOG'),time:NOW,obj
 function request(s,kind,target,payload={},reason='',nodes){if(s.approvals.some(x=>x.kind===kind&&x.target===target&&x.status==='审批中'))throw Error('该事项已有审批中的申请');if(!reason.trim())throw Error('请填写申请原因');const config=typeof module==='object'&&module.exports?require('./approval-config-model.js'):window.ApprovalConfigModel;const activity=s.activities.find(x=>x.id===target);if(activity?.flowVersion>=2&&kind==='活动报批'){validateActivityPlan(s,activity);payload={...payload,activityConfig:activityConfig(activity)};}if(activity?.flowVersion>=2&&kind==='活动变更'){const next={...activity,couponOffers:clone(payload.couponOffers||[])};validateActivityOfferChange(s,activity,next);payload={...payload,beforeConfig:activityConfig(activity),activityConfig:activityConfig(next)};}const route=config.memberMarketingRoute(kind,{activityLevel:activity?.level||'常规'},typeof sessionStorage==='undefined'?undefined:sessionStorage);if(route)nodes=clone(route.nodes);const a={approvalTemplate:route,id:id(s,'SP'),kind,target,uid:payload.uid||target,applicant:'张三',time:NOW,reason,attachment:payload.attachment||'',status:'审批中',step:0,nodes:nodes||['业务负责人','复核负责人'],history:[],payload:clone(payload),old:payload.old||'',grade:payload.grade||''};s.approvals.unshift(a);audit(s,target,'提交'+kind,a.id+'；'+reason);return a;}
 function award(s,uid,amount,type,source){const u=s.users.find(x=>x.id===uid);if(!u?.member||u.status==='已注销')throw Error('积分入账对象须为会员');if(!Number.isInteger(+amount)||+amount<=0)throw Error('积分数量须为正整数');if(s.pointFlows.some(x=>x.source===source&&x.uid===uid&&x.type===type))return false;u.balance+=+amount;u.obtained+=+amount;const p={id:id(s,'JF'),time:NOW,uid,type,qty:+amount,order:source.startsWith('OD')?source:'',balance:u.balance,expires:'2028-10-21',source,by:'张三',remark:'按审批或业务规则入账'};s.pointFlows.unshift(p);s.pointBatches.push({id:'B'+p.id,uid,remaining:+amount,expires:p.expires,source:p.id});audit(s,uid,'积分入账',source+'；+'+amount);return true;}
 function spend(s,uid,amount,type,source){const u=s.users.find(x=>x.id===uid);if(!u?.member||u.status!=='正常')throw Error('会员账户不可使用积分');if(!Number.isInteger(+amount)||+amount<=0||u.balance-u.frozen<+amount)throw Error('可用积分不足或积分数量无效');let left=+amount;for(const b of s.pointBatches.filter(b=>b.uid===uid&&b.remaining>0).filter(b=>b.expires>=TODAY).sort((a,b)=>(a.created||a.source).localeCompare(b.created||b.source))){const n=Math.min(b.remaining,left);b.remaining-=n;left-=n;if(!left)break;}if(left)throw Error('积分批次余额不足');u.balance-=+amount;u.consumed+=+amount;s.pointFlows.unshift({id:id(s,'JF'),time:NOW,uid,type,qty:-amount,order:source.startsWith('OD')?source:'',balance:u.balance,expires:'',source,by:'张三',remark:'按先获取先使用顺序扣减'});audit(s,uid,'积分消耗',source+'；-'+amount);}
-function approve(s,approvalId,decision,opinion,delegate){const a=s.approvals.find(x=>x.id===approvalId);if(!a||a.status!=='审批中')throw Error('该申请不在待审批状态');if(!opinion.trim())throw Error('请填写审批意见');if(decision==='通过'&&a.kind==='活动变更'&&a.payload.beforeConfig){const v=s.activities.find(v=>v.id===a.target);if(JSON.stringify(activityConfig(v))!==JSON.stringify(a.payload.beforeConfig))throw Error('活动配置已变化，请重新申请变更');}if(decision==='通过'&&a.kind==='活动报批'&&a.payload.activityConfig){const v=s.activities.find(v=>v.id===a.target);if(JSON.stringify(activityConfig(v))!==JSON.stringify(a.payload.activityConfig))throw Error('活动配置已变化，请重新报批');}if(decision==='通过'&&a.step+1>=a.nodes.length&&['券作废','券恢复'].includes(a.kind)){const copy=clone(s);applyCouponAdjustment(copy,a);}a.history.push({node:a.nodes[a.step],by:'张三',time:NOW,decision,opinion});if(decision==='转交'){if(!delegate)throw Error('请选择转交人');a.nodes[a.step]=delegate;a.currentOwner=delegate;a.transferCount=(a.transferCount||0)+1;}else if(decision==='驳回'){a.status='已驳回';if(a.kind==='积分转赠')s.users.find(u=>u.id===a.uid).frozen-=a.payload.qty;if(['等级规则发布','积分规则发布','章程发布'].includes(a.kind)){const list=a.kind==='等级规则发布'?s.levelVersions:a.kind==='积分规则发布'?s.pointVersions:s.charters;const v=list.find(x=>x.id===a.target);if(v)v.status='草稿';}if(a.kind==='活动报批'){const v=s.activities.find(x=>x.id===a.target);if(v)v.status='筹备';}}else if(++a.step>=a.nodes.length){a.status='已通过';applyApproval(s,a);}audit(s,a.target,'审批'+decision,a.kind+'；'+opinion);return a;}
-function applyApproval(s,a){if(['券作废','券恢复'].includes(a.kind))return applyCouponAdjustment(s,a);const p=a.payload||{};if(a.kind==='特价产品关闭积分'){(s.productPolicies??={})[a.target]={...p,points:false};return;}const u=s.users.find(x=>x.id===a.target);if(a.kind==='人工调级'&&u){const old=u.grade;u.grade=p.grade||a.grade;u.expires='2027-10-22';s.levelChanges.unshift({id:id(s,'DJ'),time:NOW,uid:u.id,old,grade:u.grade,type:'人工调级',source:'人工审批',approval:a.id,amount:u.spend,by:'张三',remark:a.reason,orders:s.orders.filter(o=>o.uid===u.id).map(o=>o.id)});}if(a.kind==='注销用户'&&u)u.status='已注销';if(a.kind==='积分补发'&&u)award(s,u.id,+p.amount,'人工调整',a.id);if(a.kind==='积分发放处理'){const d=s.dispatch.find(x=>x.id===a.target);if(d){if(p.result==='手工发放')award(s,d.uid,d.points,'基础积分',d.order);d.status=p.result==='手工发放'?'已发放':'不发放';d.reason=a.reason;if(d.status==='已发放')d.issuedAt=NOW;}}if(a.kind==='等级失败重跑'){const t=s.evaluations.find(x=>x.id===a.target);if(t?.id.startsWith('HT')){
+function approve(s,approvalId,decision,opinion,delegate){const a=s.approvals.find(x=>x.id===approvalId);if(!a||a.status!=='审批中')throw Error('该申请不在待审批状态');if(!opinion.trim())throw Error('请填写审批意见');if(decision==='通过'&&a.kind==='活动变更'&&a.payload.beforeConfig){const v=s.activities.find(v=>v.id===a.target);if(JSON.stringify(activityConfig(v))!==JSON.stringify(a.payload.beforeConfig))throw Error('活动配置已变化，请重新申请变更');}if(decision==='通过'&&a.kind==='活动报批'&&a.payload.activityConfig){const v=s.activities.find(v=>v.id===a.target);if(JSON.stringify(activityConfig(v))!==JSON.stringify(a.payload.activityConfig))throw Error('活动配置已变化，请重新报批');}if(decision==='通过'&&a.step+1>=a.nodes.length&&['券作废','券恢复'].includes(a.kind)){const copy=clone(s);applyCouponAdjustment(copy,a);}a.history.push({node:a.nodes[a.step],by:'张三',time:NOW,decision,opinion});if(decision==='转交'){if(!delegate)throw Error('请选择转交人');a.nodes[a.step]=delegate;a.currentOwner=delegate;a.transferCount=(a.transferCount||0)+1;}else if(decision==='驳回'){a.status='已驳回';if(isTransfer(a))s.users.find(u=>u.id===a.uid).frozen-=a.payload.qty;if(['等级规则发布','积分规则发布','章程发布'].includes(a.kind)){const list=a.kind==='等级规则发布'?s.levelVersions:a.kind==='积分规则发布'?s.pointVersions:s.charters;const v=list.find(x=>x.id===a.target);if(v)v.status='草稿';}if(a.kind==='活动报批'){const v=s.activities.find(x=>x.id===a.target);if(v)v.status='筹备';}}else if(++a.step>=a.nodes.length){a.status='已通过';applyApproval(s,a);}audit(s,a.target,'审批'+decision,a.kind+'；'+opinion);return a;}
+function applyApproval(s,a){if(['券作废','券恢复'].includes(a.kind))return applyCouponAdjustment(s,a);const p=a.payload||{};if(a.kind==='特价产品关闭积分'){(s.productPolicies??={})[a.target]={...p,points:false};return;}const u=s.users.find(x=>x.id===a.target);if(a.kind==='人工调级'&&u){const old=u.grade;u.grade=p.grade||a.grade;u.expires='2027-10-22';s.levelChanges.unshift({id:id(s,'DJ'),time:NOW,uid:u.id,old,grade:u.grade,type:'人工调级',source:'人工审批',approval:a.id,amount:u.spend,by:'张三',remark:a.reason,orders:s.orders.filter(o=>o.uid===u.id).map(o=>o.id)});}if(a.kind==='注销用户'&&u)u.status='已注销';if(a.kind==='积分补发'&&u)award(s,u.id,+p.amount,'人工调整',a.id);if(a.kind==='积分发放处理'){const d=s.dispatch.find(x=>x.id===a.target);if(d){if(p.result==='手工发放')award(s,d.uid,d.points,'基础积分',d.order);d.status=p.result==='手工发放'?'已发放':'不发放';d.reason=a.reason;if(d.status==='已发放')d.issuedAt=NOW;}}if(a.kind==='等级失败重跑'){const t=s.evaluations.find(x=>x.id===a.target);if(t?.id.startsWith('DQ')){runExpiry(s,t.planned.slice(0,10),t.mode,true);t.rerun=p.mode;return;}
+ if(t?.id.startsWith('HT')){
  const rows=s.liveEvaluations.filter(x=>x.id.startsWith(t.id+'-')&&x.status==='失败');
  t.lastRun={mode:p.mode,count:rows.length,time:NOW};t.rerun=p.mode;
  evaluateReturns(s,t.planned.slice(0,10),rows);
@@ -327,22 +357,30 @@ function issue(s,task,at=businessNow()){
  if(['已完成','已取消','草稿'].includes(task.status))throw Error('当前任务不可执行');
  if(task.needsReview)throw Error('历史任务缺少来源，请重新配置任务');
  if(minute(task.time)>at)throw Error('尚未到计划执行时间');
- const resolved=resolveCouponOffer(s,task,{at});task.offerSnapshot??=clone(resolved.offer);
+ // 已核定的券包逐档检查可发状态，首档停售也不能阻止其他档位处理。
+ const first=task.pack?.length&&task.offerSnapshot?.templateSnapshot;
+ const resolved=first&&!isPoints(first)?{t:first,tier:first.tiers.find(x=>x.id===task.tier)}:resolveCouponOffer(s,task,{at});
+ task.offerSnapshot??=clone(resolved.offer);
  const {t,tier}=resolved;task.mode=isPoints(t)?'兑换邀请':'直接到账';task.completedUids??=[];task.completedUnits??=[];task.failures=[];task.executionError='';
  const units=packRows(task).flatMap(x=>Array(task.mode==='兑换邀请'?1:Number(x.perRecipient)||1).fill(x)),count=units.length;
  for(const uid of task.uids.slice(0,+task.count)){
   if(task.completedUids.includes(uid))continue;
   for(let unit=0;unit<count;unit++){
    const key=uid+'::'+unit;if(task.completedUnits.includes(key))continue;
-   try{checkCouponAudience(s,t,uid);checkActivityEligibility(s,task.activity,uid);
-    if(task.mode==='直接到账')acquireCoupon(s,{...units[unit],task:task.id},uid,'定向发放',at);
-    if(task.mode==='兑换邀请'||unit===count-1){for(const channel of task.channels||['小程序消息']){
+   try{
+    if(task.mode==='兑换邀请'){checkCouponAudience(s,t,uid);checkActivityEligibility(s,task.activity,uid);}
+    if(task.mode==='直接到账'){
+     const w=acquireCoupon(s,{...units[unit],task:task.id},uid,'定向发放',at);
+     w.taskUnit=unit;w.issuedAt=w.claimed;
+    }
+    task.completedUnits.push(key);
+    if(units.every((_,i)=>task.completedUnits.includes(uid+'::'+i))){for(const channel of task.channels||['小程序消息']){
      const link='../member/member-detail.html?'+new URLSearchParams({uid,tab:'券包',...(task.mode==='兑换邀请'?{redeemTask:task.id}:{})});
      if(!s.messages.some(m=>m.task===task.id&&m.uid===uid&&(m.channel||'小程序消息')===channel))s.messages.push({id:id(s,'XX'),uid,title:task.title||t.name,content:task.message||t.name,channel,time:at.replace('T',' '),status:'已记录',task:task.id,template:t.id,tier:tier.id,activity:task.activity||'',link});
-    }}task.completedUnits.push(key);
-   }catch(e){task.failures.push({uid,unit,reason:e.message});break;}
+    }}
+   }catch(e){task.failures.push({uid,unit,reason:e.message});}
   }
-  if(Array.from({length:count},(_,i)=>uid+'::'+i).every(k=>task.completedUnits.includes(k)))task.completedUids.push(uid);
+  if(units.every((_,i)=>task.completedUnits.includes(uid+'::'+i)))task.completedUids.push(uid);
  }
  task.success=task.completedUids.length;task.status=task.success===Math.min(task.uids.length,+task.count)?'已完成':'部分失败';task.executedAt=at.replace('T',' ');
  audit(s,task.id,task.mode==='兑换邀请'?'发送兑换邀请':'执行发券',task.success+'人完成');return task.success;
@@ -406,18 +444,35 @@ function validateOfferSelection(s,o){
  if(o.activityScope&&(o.activityScope.productIds.some(id=>!allowed.productIds.includes(id))||o.activityScope.scheduleIds.some(id=>!allowed.scheduleIds.includes(id))))throw Error('活动选用产品或团期超出券模板允许范围');
  for(const tier of o.templateSnapshot.tiers.filter(t=>o.tierIds.includes(t.id)))validateActivityScope(s,activityOfferScope(s,o,tier),o.templateSnapshot.name);
 }
+// 求活动周期与每日开放窗口重叠的自然日，首尾不足一小时也只计一次。
+function placement(a){
+ const d=a.delivery;if(!d||d.period!=='每日定时')return null;
+ const start=minute(a.start),end=minute(a.end,true);
+ if(!start||!end||start>=end||!d.from||!d.to||d.from>=d.to||!(d.quota>0&&d.limit>0))return null;
+ const days=(Date.parse(end.slice(0,10))-Date.parse(start.slice(0,10)))/86400000+1;
+ if(!Number.isFinite(days))return null;
+ const count=Math.max(0,days-Number(start.slice(11)>=d.to)-Number(end.slice(11)<=d.from));
+ const planned=Math.min(d.limit,count*d.quota),gap=d.limit-planned;
+ return {count,planned,gap,text:count+' 个投放日，按时段最多投放 '+planned+' 张'+(gap?'，尚有 '+gap+' 张未排期':'，已覆盖总量')};
+}
 function deliverySummary(a){
  const d=a.delivery;if(!d)return '直客';
- return [d.scene,d.scene==='专场'?[d.entry,d.org,d.orgCompany,d.phones?.join('、'),d.capacity?d.capacity+'人':'不限人数','不叠加会员权益'].filter(Boolean).join(' · '):a.eligibility?.stores?.join('、')||'未选门店，前端不可见',d.period==='每日定时'?'每日 '+d.from+'–'+d.to+' 限 '+d.quota+' 张':'活动期间','共 '+d.limit+' 张'].filter(Boolean).join(' / ');
+ return [d.scene,d.scene==='专场'?[d.entry,d.org,d.orgCompany,d.phones?.join('、'),d.capacity?d.capacity+'人':'不限人数','不叠加会员权益'].filter(Boolean).join(' · '):a.eligibility?.stores?.join('、')||'未选门店，前端不可见',d.period==='每日定时'?'每日 '+d.from+'–'+d.to+' 限 '+d.quota+' 张':'活动期间','共 '+d.limit+' 张',placement(a)?.text].filter(Boolean).join(' / ');
 }
-function checkDelivery(s,id,uid,at){
- const d=s.activities.find(a=>a.id===id)?.delivery;if(!d)return;
- const ws=s.wallet.filter(w=>w.activity===id),people=new Set(ws.map(w=>w.uid));
- if(ws.length>=d.limit)throw Error('活动总量已用完');
+function deliveryProgress(s,a,at=businessNow()){
+ const d=a.delivery||{},ws=s.wallet.filter(w=>w.activity===a.id);
+ const today=ws.filter(w=>(w.issuedAt||w.claimed)?.startsWith(at.slice(0,10))).length,left=Math.max(0,d.limit-ws.length);
+ return {used:ws.length,left,today,available:Math.max(0,Math.min(left,d.quota-today)),people:new Set(ws.map(w=>w.uid))};
+}
+function checkDelivery(s,id,uid,at=businessNow()){
+ const a=s.activities.find(a=>a.id===id),d=a?.delivery;if(!d)return;
+ if(a.start&&at<minute(a.start)||a.end&&at>=minute(a.end,true))throw Error('不在活动开放时间');
+ const {left,people,today}=deliveryProgress(s,{id,delivery:d},at);
+ if(!left)throw Error('活动总量已用完');
  if(d.scene==='专场'&&d.capacity&&!people.has(uid)&&people.size>=d.capacity)throw Error('专场名额已满');
  if(d.period==='每日定时'){
   const time=at.slice(11,16);if(time<d.from||time>=d.to)throw Error('不在每日开放时间');
-  if(ws.filter(w=>w.claimed?.startsWith(at.slice(0,10))).length>=d.quota)throw Error('今日额度已用完');
+  if(today>=d.quota)throw Error('今日额度已用完');
  }
 }
 function activityConfig(a){const keys=['delivery','flowVersion','name','level','start','end','target','description','owner','company','channels','eligibility','salesScope','autoPromotions','autoStrategy','autoCouponStack','couponOffers','promotionScope','schedulePolicy','legacyDirect'];return Object.fromEntries(keys.filter(k=>a[k]!==undefined).map(k=>[k,clone(a[k])]));}
@@ -430,7 +485,7 @@ function activityManifest(s,a){
 }
 function validateActivityScope(s,scope,label){if(!scope?.productIds?.length||!scope.scheduleIds?.length)throw Error(label+'请选择适用产品和团期');if(new Set(scope.productIds).size!==scope.productIds.length||new Set(scope.scheduleIds).size!==scope.scheduleIds.length)throw Error(label+'范围存在重复记录');if(scope.productIds.some(id=>!s.products.some(p=>p.id===id))||scope.scheduleIds.some(id=>!s.schedules.some(t=>t.id===id&&scope.productIds.includes(t.product))))throw Error(label+'含无效产品或不匹配的团期');if(scope.productIds.some(id=>!s.schedules.some(t=>t.product===id&&scope.scheduleIds.includes(t.id))))throw Error(label+'部分产品未选择团期');}
 function validateActivityPlan(s,a){
- if(a.delivery&&(a.delivery.limit<1||a.delivery.period==='每日定时'&&(!(a.delivery.from<a.delivery.to)||a.delivery.quota<1)))throw Error('请核对时段和投放量');
+ if(a.delivery&&(!Number.isSafeInteger(a.delivery.limit)||a.delivery.limit<1||a.delivery.period==='每日定时'&&(!Number.isSafeInteger(a.delivery.quota)||!placement(a)?.count)))throw Error('请核对时段和投放量');
  if(a.delivery?.scene==='专场'&&a.couponOffers.some(o=>isPoints(o.templateSnapshot)))throw Error('专场不叠加会员积分，请选择免费券');
  validateActivityMarketing(s,a);validateCouponOffers(a);if(a.flowVersion===3){if(a.autoPromotions?.length)throw Error('活动仅支持关联优惠券模板');if(!a.couponOffers?.length)throw Error('请选择已创建的优惠券模板');}
  if(!a.name?.trim()||!a.start||!a.end||a.start>=a.end||!Number.isFinite(+a.target)||+a.target<=0)throw Error('请完善活动名称、周期及流水目标');
@@ -543,24 +598,39 @@ function runDueCouponTasks(s,at=businessNow()){
 }
 
 function quote(tier,orderAmount,persons=1,order={}){const amount=calculatePrice(tier,orderAmount,persons,order),total=(+tier.product||0)+(+tier.channel||0)+(+tier.supplier||0),factor=total?amount/total:0;return {amount,product:(+tier.product||0)*factor,channel:(+tier.channel||0)*factor,supplier:(+tier.supplier||0)*factor};}
+function verifySpecial(s,w,o){
+ const a=s.activities.find(x=>x.id===w.activity);
+ if(a?.delivery?.scene!=='专场')return;
+ const d=a.delivery;
+ if(w.uid!==o.uid)throw Error('专场仅限本人使用');
+ if(d.entry==='企业名单'){
+  if(d.org!==o.enterpriseName||d.orgCompany&&d.orgCompany!==o.enterpriseCompany)throw Error('专场券与本单企业不符');
+  checkActivityEligibility(s,a.id,o.uid);
+ }else if(d.entry==='手机号名单')checkActivityEligibility(s,a.id,o.uid);
+ // 链接在本人领取时核对，核销时只认已领券的指定账户。
+}
 function previewCoupon(s,couponId,orderId,persons=1){
   const w=s.wallet.find(x=>x.id===couponId),o=s.orders.find(x=>x.id===orderId);
   if(!w||!['已发放','已领取','已过期'].includes(w.status))throw Error('该券当前不可使用');
   if(minute(couponValidUntil(s,w),true)<businessNow())throw Error('该券已过期');
   if(s.users.find(u=>u.id===w.uid)?.status!=='正常')throw Error('会员账户不可用券');
   if(!couponAllowsOrder(s,w,o))throw Error('订单使用人不符合此券规则');
+  if(o.salesOrder&&w.status!=='已领取')throw Error('仅限客户本人已领取的券');
+  verifySpecial(s,w,o);
   if(o.refund>0||!['待支付','待出行'].includes(o.status))throw Error('订单当前不可用券');
   const exclusive=s.activities.find(a=>a.id===w.activity)?.delivery?.scene==='专场';if(o.special&&!exclusive||exclusive&&(o.pointsUsed||o.couponDiscount)||s.wallet.some(c=>c.order===o.id&&c.status==='已使用'&&s.activities.some(a=>a.id===c.activity&&a.delivery?.scene==='专场')))throw Error('专场不能叠加会员权益');
   const rules=walletRulesFor(s,w),used=s.wallet.filter(x=>x.order===orderId&&x.status==='已使用'),all=[...used,w];
   if(used.length&&all.some(x=>{const r=walletRulesFor(s,x);return (r.stacking==='selected'&&all.some(y=>y.id!==x.id&&!r.partners.includes(y.template)))||r.stacking==='none'||all.length>r.maxPerOrder||(r.stacking==='different'&&all.some(y=>y.id!==x.id&&y.template===x.template));}))throw Error('超过单笔用券张数或不符合优惠券叠加规则');
   const template=s.templates.find(t=>t.id===w.template),product=s.products.find(p=>p.id===o.product),activity=s.activities.find(a=>a.id===w.activity);
   if(template?.type==='subsidy'&&!(w.points>0)&&s.users.find(u=>u.id===w.uid)?.member)throw Error('全民补贴券仅适用非会员');
+  const retailOrder=o.orderKind==='零售';
+  if(retailOrder&&(!rules.retailShared||w.activity||w.campaignTerms||rules.perScheduleLimit>0||rules.dateBasis==='departure'||w.productScope?.dateBasis==='departure'||(w.terms.family||'订单优惠')!=='订单优惠'||!['fixed','percent'].includes(pricing(w.terms).method)||w.terms.scope==='晟和邮轮'||template?.type==='domestic'))throw Error('该券不适用于独立零售订单');
   if(!w.productScope&&product?.source==='外采')throw Error('该券不适用于外采产品');
   if(template?.type==='domestic'&&(product?.source!=='自营'||product?.branch!=='亿步国内'))throw Error('国内专属券仅限国内自营产品');
   if(w.terms.scope==='晟和邮轮'&&product?.branch!=='晟和邮轮')throw Error('此档仅适用晟和邮轮');
   if(w.campaignTerms){if(w.campaignTerms.expireWithActivity&&businessNow()>w.campaignTerms.end)throw Error('活动用券期已结束');if(!w.productScope&&!w.campaignTerms.schedules.includes(o.schedule))throw Error('订单团期不在活动券适用范围');}
   else if(activity&&!s.whitelist.some(x=>x.activity===activity.id&&x.schedule===o.schedule))throw Error('订单团期不在活动白名单');
-  if(w.productScope){if(!w.productScope.productIds.includes(o.product)||!w.productScope.scheduleIds.includes(o.schedule))throw Error('订单产品或团期不在此券适用范围');}
+  if(w.productScope&&!retailOrder){if(!w.productScope.productIds.includes(o.product)||!w.productScope.scheduleIds.includes(o.schedule))throw Error('订单产品或团期不在此券适用范围');}
   if(w.recipientContext&&o[w.recipientContext.type==='enterprise'?'enterpriseName':'distributorName']!==w.recipientContext.entityName)throw Error('订单不属于此券指定的企业或分销商');
   const dateRule=w.productScope||{dateBasis:rules.dateBasis,dateStart:rules.useStart,dateEnd:rules.useEnd};const useDate=dateRule.dateBasis==='departure'?s.schedules.find(x=>x.id===o.schedule)?.depart:o.created?.slice(0,10);if((dateRule.dateStart||dateRule.dateEnd)&&(!useDate||dateRule.dateStart&&useDate<dateRule.dateStart||dateRule.dateEnd&&useDate>dateRule.dateEnd))throw Error('订单日期不在此券适用日期范围');
   if(o.pointsDiscount&&!rules.pointsStack)throw Error('此券不允许同时抵扣积分');
@@ -580,7 +650,7 @@ function payout(s,ids){const result=[];for(const no of ids){const x=s.incentives
 function couponExpiry(tier,at=businessNow()){if(tier.validityMode==='fixed')return tier.validTo;const expiry=new Date(at.slice(0,10)+'T00:00:00Z');expiry.setUTCDate(expiry.getUTCDate()+Number(tier.days));return expiry.toISOString().slice(0,10);}
 function refundCoupon(s,couponId,reason,loss=0){
   const w=s.wallet.find(x=>x.id===couponId);if(!w||w.status!=='已使用')throw Error('仅已使用券可办理关联订单退款');
-  const o=s.orders.find(x=>x.id===w.order);if(!o||o.refund>0)throw Error('订单已退款或不存在');
+  const o=s.orders.find(x=>x.id===w.order);if(!o||o.refund>0||o.partialRefund)throw Error('订单已退款或不存在');
   const coupons=s.wallet.filter(x=>x.order===o.id&&x.status==='已使用');
   for(const row of coupons)if(walletRulesFor(s,row).refundPoints&&!s.users.find(u=>u.id===row.uid)?.member)throw Error('兑换积分返还对象须为会员');
   if(!Number.isFinite(loss)||loss<0)throw Error('损失金额无效');o.refund=Math.max(0,Math.round(((o.paid??o.payable??o.amount)-loss)*100)/100);o.status='已退款';o.loss=loss;if(o.pointsUsed)award(s,o.uid,o.pointsUsed,'抵扣退回',o.id);
@@ -644,11 +714,17 @@ function checkActivityEligibility(s,activityId,uid,invite){if(!activityId)return
 function eligibilitySummary(value){const r=eligibility(value);return r.mode==='all'?'全部客户':r.mode==='uids'?'指定名单 '+r.uids.length+' 人':r.memberType+'；等级 '+r.grades.join('、')+'；门店 '+(r.stores.join('、')||'全部')+'；法人 '+(r.companies.join('、')||'全部');}
 function pricing(tier){return {method:tier.pricing?.method||(tier.perPerson?'perPerson':'fixed'),rate:9,cap:0,adults:2,children:1,target:0,...tier.pricing};}
 function validatePricing(tier,type){const p=pricing(tier);if(!['fixed','percent','perPerson','bundle'].includes(p.method))throw Error('请选择优惠计算方式');if(!Number.isFinite(+tier.threshold)||+tier.threshold<0)throw Error('订单门槛须为非负金额');if(['fixed','perPerson'].includes(p.method)&&(!Number.isFinite(+tier.amount)||+tier.amount<=0))throw Error('优惠金额须大于0');if(p.method==='percent'&&(!Number.isFinite(+p.rate)||+p.rate<=0||+p.rate>=10||!Number.isFinite(+p.cap)||+p.cap<0))throw Error('折扣须大于0且小于10折；封顶须为非负金额');if(p.method==='bundle'&&(!Number.isInteger(+p.adults)||+p.adults<1||!Number.isInteger(+p.children)||+p.children<0||!Number.isFinite(+p.target)||+p.target<0))throw Error('组合须包含至少1名成人，儿童数为非负整数，减至价格不得为负');if(type==='domestic'&&(p.method!=='fixed'||+tier.amount>50||+tier.threshold!==5000))throw Error('国内专属券保持满5000减50、封顶50元');return p;}
-function priceSummary(t){if(t.family==='多人报名')return t.peopleRule+'报名减'+t.amount+'元';if(t.family==='早鸟')return '提前'+t.advance+'天，'+priceSummary({...t,family:'订单优惠'});const p=pricing(t),gate=+t.threshold?'满'+Number(t.threshold).toLocaleString('zh-CN')+'元，':'';return gate+(p.method==='percent'?p.rate+'折'+(+p.cap?'，最多减'+p.cap+'元':''):p.method==='bundle'?p.adults+'成人'+p.children+'儿童组合价'+p.target+'元（每单1组）':p.method==='perPerson'?'每人减'+t.amount+'元':'减'+t.amount+'元');}
+function priceSummary(t){if(t.family==='多人报名')return (t.peopleRule==='家庭'?'家庭 '+(t.minAdults||1)+'大'+(t.minChildren||1)+'小':t.peopleRule)+(t.byGroup?'每组':'每单')+'减'+t.amount+'元'+(t.byGroup&&t.maxGroups?'，最多'+t.maxGroups+'组':'');if(t.family==='早鸟')return '提前'+t.advance+'天，'+priceSummary({...t,family:'订单优惠'});const p=pricing(t),gate=+t.threshold?'满'+Number(t.threshold).toLocaleString('zh-CN')+'元，':'';return gate+(p.method==='percent'?p.rate+'折'+(+p.cap?'，最多减'+p.cap+'元':''):p.method==='bundle'?p.adults+'成人'+p.children+'儿童组合价'+p.target+'元（每单1组）':p.method==='perPerson'?'每人减'+t.amount+'元':'减'+t.amount+'元');}
 function validitySummary(t){return t.validityMode==='fixed'?'固定 '+String(t.validFrom||'').replace('T',' ')+' 至 '+String(t.validTo||'').replace('T',' '):'领取后 '+t.days+' 天';}
 function validateValidity(t){if(t.validityMode&& !['relative','fixed'].includes(t.validityMode))throw Error('有效期类型无效');if(t.validityMode==='fixed'&&(!t.validFrom||!t.validTo||minute(t.validFrom)>minute(t.validTo,true)))throw Error('请填写正确的固定用券有效期');if(t.validityMode==='fixed'&&minute(t.validTo,true)<minute(t.end))throw Error('领取结束日期不能晚于固定用券结束日期');}
 function orderPrices(o){const adult=o.adultPrices||[],child=o.childPrices||[];if(!adult.length||[...adult,...child].some(p=>!Number.isFinite(+p)||+p<0)||adult.reduce((n,p)=>n+p,0)+child.reduce((n,p)=>n+p,0)>o.amount+.001)throw Error('请补全有效的订单成人与儿童计价明细');return {adult,child};}
-function calculatePrice(tier,orderAmount,persons=1,order={}){validatePricing(tier);if(!Number.isFinite(+orderAmount)||+orderAmount<=0)throw Error('订单金额须大于0');if(+orderAmount<+tier.threshold)throw Error('未达到优惠门槛');const p=pricing(tier);let amount=+tier.amount;if(tier.family==='早鸟'){const days=(Date.parse(order.depart)-Date.parse(order.created?.slice(0,10)))/86400000;if(!Number.isFinite(days)||days<tier.advance)throw Error('未达到早鸟提前天数');}if(tier.family==='多人报名'){const count=(order.adultPrices?.length||0)+(order.childPrices?.length||0)||+persons;if(count<(tier.peopleRule==='第三人'?3:2)||tier.peopleRule==='家庭'&&!(order.childPrices?.length&&order.adultPrices?.length)||tier.peopleRule==='老带新'&&!order.hasNew)throw Error('未达到多人报名条件');return Math.min(+orderAmount,amount);}if(p.method==='percent')amount=+orderAmount*(1-+p.rate/10);if(p.method==='perPerson'){const count=order.adultPrices?.length?order.adultPrices.length+(order.childPrices?.length||0):+persons;if(!Number.isInteger(count)||count<1)throw Error('人数须为正整数');amount*=count;}if(p.method==='bundle'){const {adult,child}=orderPrices({...order,amount:+orderAmount});if(adult.length<+p.adults||child.length<+p.children)throw Error('订单成人或儿童人数未达到组合要求');const subtotal=[...adult].sort((a,b)=>a-b).slice(0,p.adults).concat([...child].sort((a,b)=>a-b).slice(0,p.children)).reduce((n,v)=>n+v,0);amount=Math.max(0,subtotal-+p.target);}if(p.method==='percent'&&+p.cap)amount=Math.min(amount,+p.cap);return Math.round(Math.min(+orderAmount,Math.max(0,amount))*100)/100;}
+function calculatePrice(tier,orderAmount,persons=1,order={}){validatePricing(tier);if(!Number.isFinite(+orderAmount)||+orderAmount<=0)throw Error('订单金额须大于0');if(+orderAmount<+tier.threshold)throw Error('未达到优惠门槛');const p=pricing(tier);let amount=+tier.amount;if(tier.family==='早鸟'){const days=(Date.parse(order.depart)-Date.parse(order.created?.slice(0,10)))/86400000;if(!Number.isFinite(days)||days<tier.advance)throw Error('未达到早鸟提前天数');}if(tier.family==='多人报名'){const count=(order.adultPrices?.length||0)+(order.childPrices?.length||0)||+persons;
+ const size=tier.peopleRule==='第三人'?3:2;
+ let groups=Math.floor(count/size);
+ if(tier.peopleRule==='家庭')groups=Math.min(Math.floor((order.adultPrices?.length||0)/(tier.minAdults||1)),Math.floor((order.childPrices?.length||0)/(tier.minChildren||1)));
+ if(groups<1)throw Error('未达到多人报名条件，'+(tier.peopleRule==='家庭'?'至少 '+(tier.minAdults||1)+' 成人、'+(tier.minChildren||1)+' 儿童':'至少 '+size+' 人'));
+ if(tier.peopleRule==='老带新'&&!order.hasNew)throw Error('未达到多人报名条件，请核对同行新客');
+ return Math.min(+orderAmount,Math.round(amount*100)*(tier.byGroup&&tier.peopleRule!=='老带新'?Math.min(groups,tier.maxGroups||groups):1)/100);}if(p.method==='percent')amount=+orderAmount*(1-+p.rate/10);if(p.method==='perPerson'){const count=order.adultPrices?.length?order.adultPrices.length+(order.childPrices?.length||0):+persons;if(!Number.isInteger(count)||count<1)throw Error('人数须为正整数');amount*=count;}if(p.method==='bundle'){const {adult,child}=orderPrices({...order,amount:+orderAmount});if(adult.length<+p.adults||child.length<+p.children)throw Error('订单成人或儿童人数未达到组合要求');const subtotal=[...adult].sort((a,b)=>a-b).slice(0,p.adults).concat([...child].sort((a,b)=>a-b).slice(0,p.children)).reduce((n,v)=>n+v,0);amount=Math.max(0,subtotal-+p.target);}if(p.method==='percent'&&+p.cap)amount=Math.min(amount,+p.cap);return Math.round(Math.min(+orderAmount,Math.max(0,amount))*100)/100;}
 function validateActivityMarketing(s,a){validateSalesScope(a.salesScope);validateEligibility(s,a.eligibility);if(!['best','sum'].includes(a.autoStrategy||'best'))throw Error('请选择自动优惠叠加方式');for(const r of a.autoPromotions||[]){if(!r.name?.trim())throw Error('请填写自动优惠名称');if(!['fixed','percent','perPerson','nth'].includes(r.kind))throw Error('自动优惠类型无效');if(r.kind==='nth'){if(!Number.isInteger(+r.nth)||+r.nth<2)throw Error('第N人须大于等于2');if(r.nthMode==='fixed'){if(!Number.isFinite(+r.amount)||+r.amount<=0)throw Error('成人立减金额须大于0');}else if(!Number.isFinite(+r.rate)||+r.rate<0||+r.rate>=10||r.cap!==undefined&&(!Number.isFinite(+r.cap)||+r.cap<0))throw Error('折扣须为0至小于10折，封顶为非负金额');if(!Number.isFinite(+r.threshold)||+r.threshold<0)throw Error('优惠门槛无效');}else validatePricing({threshold:r.threshold,amount:r.amount,pricing:{method:r.kind,rate:r.rate,cap:r.cap}});}return true;}
 function previewAutomatic(s,activityId,orderId){
  const a=s.activities.find(a=>a.id===activityId),o=s.orders.find(o=>o.id===orderId);
@@ -698,51 +774,191 @@ function profile(s,{name,phone,nickname,verified=false,source='凯撒优选小�
  if(verified&&!u.member)Object.assign(u,{member:true,verified:true,grade:'蓝卡',joined:TODAY,expires:'2027-10-22'});
  return u;
 }
+// 回团和到期评估使用相同的订单范围。等级消费不含赠送积分、券或积分抵扣。
+function gradePeriod(day){
+ const d=new Date(day+'T00:00:00Z');
+ if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==day)throw Error('请核对评估日期');
+ const iso=x=>x.toISOString().slice(0,10);
+ const year=n=>{const x=new Date(d);x.setUTCFullYear(x.getUTCFullYear()+n);if(x.getUTCMonth()!==d.getUTCMonth())x.setUTCDate(0);return iso(x);};
+ return {from:year(-1),cutoff:iso(new Date(+d-86400000)),expires:year(1)};
+}
+function personalReturn(o){
+ return !!o.uid&&o.orderKind!=='零售'&&o.status==='已完成'&&!o.special&&(!o.customerGroup||o.customerGroup==='个人会员');
+}
+function gradeOrders(s,uid,from,cutoff){
+ const orders=s.orders.filter(o=>o.uid===uid&&personalReturn(o)&&o.returned>=from&&o.returned<=cutoff);
+ const invalid=orders.some(o=>o.paid==null||!Number.isFinite(+o.paid)||!Number.isFinite(+(o.refund||0))||o.paid<0||o.refund<0||o.refund>o.paid);
+ const amount=orders.reduce((n,o)=>n+Math.max(0,Math.round((Number(o.paid||0)-Number(o.refund||0))*100)||0),0)/100;
+ return {orders,amount,invalid};
+}
+function expiryRows(s,day=TODAY,mode='重评',only){
+ const {from,cutoff,expires}=gradePeriod(day),rules=s.levelVersions.find(x=>x.status==='生效中')?.levels;
+ if(!rules?.length||!['重评','保级','重置'].includes(mode))throw Error('请核对生效等级及到期方案');
+ return s.users.filter(u=>u.member&&u.expires&&u.expires<day&&(!only||only.has(u.id))).map(u=>{
+  const {orders,amount,invalid}=gradeOrders(s,u.id,from,cutoff),previous=rules.findIndex(r=>r.name===u.grade);
+  const why=u.status!=='正常'?'账户状态异常':invalid?'实收或退款金额异常':previous<0?'原等级不在生效规则中':'';
+  const target=mode==='重置'?rules[0]:mode==='保级'?rules[previous]:gradeFor(amount,rules);
+  const next=why?previous:rules.indexOf(target);
+  const type=why?'失败':next===previous?'保级':next>previous?'升级':'降级';
+  return {uid:u.id,name:u.name,amount,old:u.grade,originalExpiry:u.expires,grade:why?u.grade:target.name,expires:why?u.expires:expires,
+   mode,from,cutoff,orders:orders.map(o=>o.id),order:'',type,status:type,source:'到期评估试算',remark:why||({重评:'按近12个月实收重评',保级:'原等级续期',重置:'重置为初始等级'})[mode]};
+ });
+}
+function runExpiry(s,day,mode,retry=false){
+ if(day>TODAY)throw Error('未来日期只可试算');
+ const job='DQ'+day.replaceAll('-',''),existing=s.evaluations.find(x=>x.id===job),time=day+' 02:00';
+ if(existing&&!retry)throw Error('该日已登记，请在任务中查看');
+ if(retry&&(!existing?.failed||mode!==existing.mode))throw Error('无可重跑的到期任务');
+ const previous=retry?s.liveEvaluations.filter(x=>x.job===job&&x.status==='失败'):[];
+ const rows=expiryRows(s,day,mode,retry?new Set(previous.map(x=>x.uid)):null);
+ if(!rows.length)throw Error('无须登记的到期会员');
+ const batch=existing||{id:job,type:'到期试算 · '+mode,mode,planned:time,start:time,end:time,total:0,upgrade:0,retain:0,downgrade:0,failed:0};
+ if(!existing)s.evaluations.unshift(batch);
+ for(const row of rows){
+  const id=job+'-'+row.uid,old=previous.find(x=>x.id===id);
+  if(old){s.liveEvaluations.splice(s.liveEvaluations.indexOf(old),1);batch.failed--;batch.total--;}
+  const result={...row,id,job,time,by:'会员运营'};
+  s.liveEvaluations.unshift(result);batch.total++;batch[({升级:'upgrade',保级:'retain',降级:'downgrade',失败:'failed'})[row.type]]++;
+  if(row.type==='失败')continue;
+  const u=s.users.find(u=>u.id===row.uid);
+  Object.assign(u,{grade:row.grade,expires:row.expires,spend:row.amount});
+  s.levelChanges.unshift({...result});
+ }
+ batch.status=batch.failed?'部分失败':'已完成';
+ audit(s,job,'到期评估试算',mode+' · 共 '+rows.length+' 人');return batch;
+}
 function evaluateReturns(s,date=TODAY,retry){
  const job='HT'+date.replaceAll('-','');const previous=s.evaluations.find(x=>x.id===job);if(previous&&!retry)return;
- const day=new Date(date+'T00:00:00Z'),shift=(d,y=0)=>new Date(Date.UTC(day.getUTCFullYear()+y,day.getUTCMonth(),day.getUTCDate()+d)).toISOString().slice(0,10);
- const cutoff=shift(-1),from=shift(0,-1),time=date+' 02:00',rules=s.levelVersions.find(v=>v.status==='生效中').levels;
+ const {cutoff,from,expires}=gradePeriod(date),time=date+' 02:00',rules=s.levelVersions.find(v=>v.status==='生效中').levels;
  const batch=previous||{id:job,type:'回团次日评估',planned:time,start:time,end:time,total:0,upgrade:0,retain:0,downgrade:0,failed:0,status:'已完成'};
- const due=s.orders.filter(o=>o.returned===cutoff&&o.status==='已完成'&&!o.special);
+ const eligible=personalReturn;
+ const due=s.orders.filter(o=>o.returned===cutoff&&eligible(o));
  for(const uid of new Set(due.map(o=>o.uid))){
    if(retry){
      const last=retry.find(x=>x.uid===uid);if(!last)continue;
      s.liveEvaluations.splice(s.liveEvaluations.indexOf(last),1);batch.failed--;batch.total--;
    }
-  const u=s.users.find(x=>x.id===uid),orders=s.orders.filter(o=>o.uid===uid&&o.status==='已完成'&&!o.special&&o.returned>=from&&o.returned<=cutoff);
-  const amount=orders.reduce((v,o)=>v+Math.max(0,Number(o.paid||0)-Number(o.refund||0)),0),old=u?.grade;
-  const reason=!u?.member?'尚未实名入会':u.status!=='正常'?'账户状态异常':orders.some(o=>o.paid==null||!Number.isFinite(+o.paid))?'实收金额缺失':'';
+  const u=s.users.find(x=>x.id===uid),{orders,amount,invalid}=gradeOrders(s,uid,from,cutoff),old=u?.grade;
+  const reason=!u?.member?'尚未实名入会':u.status!=='正常'?'账户状态异常':invalid?'实收金额缺失或退款异常':'';
   const level=gradeFor(amount,rules),upgrade=level.min>(rules.find(x=>x.name===old)?.min??0),type=reason?'失败':upgrade?'升级':'保级';
   const result={id:job+'-'+uid,time,from,cutoff,uid,old,grade:!reason&&upgrade?level.name:old,amount,orders:orders.map(o=>o.id),order:due.find(o=>o.uid===uid).id,status:type,type,source:'回团次日',by:'系统任务',remark:reason||(upgrade?'实收达到'+level.min+'元':'未达到更高档门槛')};
   batch.total++;batch[reason?'failed':upgrade?'upgrade':'retain']++;s.liveEvaluations.unshift(result);
-  if(!reason){u.spend=amount;u.grade=result.grade;if(upgrade)u.expires=shift(0,1);s.levelChanges.unshift({...result});}
+  if(!reason){u.spend=amount;u.grade=result.grade;if(upgrade)u.expires=expires;s.levelChanges.unshift({...result});}
  }
  batch.status=batch.failed?'部分失败':'已完成';if(batch.total&&!previous)s.evaluations.unshift(batch);return batch;
 }
-function gift(s,uid,phone,qty){
+const isTransfer=a=>['积分转赠','积分继承'].includes(a?.kind);
+function transferBalance(s,u,qty){
+ const valid=s.pointBatches.filter(b=>b.uid===u.id&&b.expires>=TODAY).reduce((sum,b)=>sum+b.remaining,0);
+ if(!Number.isSafeInteger(qty)||qty<1||Math.min(valid,u.balance)-u.frozen<qty)throw Error('请核对可用积分及未过期积分批次');
+}
+function closeGift(s,key,uid,day=TODAY,expire=false){
+ const a=s.approvals.find(x=>isTransfer(x)&&x.target===key);
+ if(!a||a.uid!==uid||a.claimed||!['审批中','已通过'].includes(a.status))throw Error('转赠已结束或无权撤回');
+ if(expire&&(!a.expires||day<=a.expires))throw Error('尚在领取期内');
+ const u=s.users.find(x=>x.id===uid);
+ if(!u||u.frozen<a.payload.qty)throw Error('冻结积分异常');
+ u.frozen-=a.payload.qty;a.status=expire?'已过期':'已撤回';a.closedAt=day;
+ a.history.push({node:a.kind,by:expire?'系统':u.name,time:day,decision:a.status,opinion:'解除冻结 '+a.payload.qty+' 分'});
+ audit(s,key,a.status,'解除冻结 '+a.payload.qty+' 分');
+}
+function expireGifts(s,day=TODAY){
+ for(const a of s.approvals)if(isTransfer(a)&&!a.claimed&&['审批中','已通过'].includes(a.status)&&a.expires&&day>a.expires)closeGift(s,a.target,a.uid,day,true);
+}
+function exchange(s,uid,partner,direction,qty,retry){
+ const u=s.users.find(x=>x.id===uid);
+ if(!u?.member||u.status!=='正常')throw Error('会员账户不可用');
+ const records=s.exchangeRecords??=[];
+ let r=records.find(x=>x.id===retry&&x.uid===uid);
+ if(retry){
+  if(!r||r.status!=='失败')throw Error('此笔兑换不能重试');
+ }else{
+  if(!['商场','银行'].includes(partner)||!['in','out'].includes(direction)||!Number.isSafeInteger(qty)||qty<=0)throw Error('请核对平台和兑换积分');
+  r={id:id(s,'DH'),uid,partner,direction,qty,attempts:0,time:NOW};records.unshift(r);
+ }
+ const k=r.partner;u.exchange??={};u.exchange[k]??=0;r.attempts++;
+ // 失败时不动任何一方余额，也不扣除积分批次。
+ const usable=s.pointBatches.filter(b=>b.uid===uid&&b.expires>=TODAY).reduce((n,b)=>n+b.remaining,0);
+ r.reason=r.direction==='in'?(u.exchange[k]<r.qty?'可转回积分不足':''):(Math.min(u.balance-u.frozen,usable)<r.qty?'可用积分不足':'');
+ if(r.reason){r.status='失败';audit(s,r.id,'兑换失败',r.reason);return r;}
+ if(r.direction==='in'){award(s,uid,r.qty,k+'转入',r.id);u.exchange[k]-=r.qty;}
+ else{spend(s,uid,r.qty,k+'转出',r.id);u.exchange[k]+=r.qty;}
+ r.status='成功';audit(s,r.id,'兑换成功',k+' '+r.qty+' 分');return r;
+}
+function gift(s,uid,phone,qty,inheritance=null){
  const from=s.users.find(u=>u.id===uid),to=s.users.find(u=>u.phone===phone);
  if(!to?.member||to.status!=='正常'||from===to)throw Error('请指定另一位正常会员');
  if(!from?.member||from.status!=='正常'||!Number.isInteger(qty)||qty<=0||qty>from.balance-from.frozen)throw Error('请核对可用积分');
- const a=request(s,'积分转赠',id(s,'ZS'),{uid,recipient:to.id,qty},from.name+' 确认赠送 '+qty+' 积分给 '+to.name+'（尾号 '+phone.slice(-4)+'）',['会员运营复核']);
- a.applicant=from.name;from.frozen+=qty;return a;
+ transferBalance(s,from,qty);
+ const kind=inheritance?'积分继承':'积分转赠';
+ const relationship=inheritance?.relationship?.trim(),evidence=inheritance?.evidence?.trim();
+ if(inheritance&&(!relationship||!evidence))throw Error('请填写关系和供审批人核对的材料说明');
+ const payload={uid,recipient:to.id,qty,confirmed:NOW,...(inheritance?{relationship,evidence}:{})};
+ const a=request(s,kind,id(s,inheritance?'JC':'ZS'),payload,from.name+(inheritance?' 确认指定继承 ':' 确认赠送 ')+qty+' 积分给 '+to.name+'（尾号 '+phone.slice(-4)+'）',[inheritance?'会员运营核对关系与本人意愿':'会员运营复核']);
+ a.applicant=from.name;
+ // 领取期限为原型示例，业务日固定。到期次日释放冻结。
+ a.expires=new Date(Date.parse(TODAY)+7*86400000).toISOString().slice(0,10);
+ from.frozen+=qty;return a;
 }
-function receiveGift(s,key,uid){
- const a=s.approvals.find(x=>x.kind==='积分转赠'&&x.target===key);
- if(!a||a.payload.recipient!==uid)throw Error('仅指定好友可领');
+function receiveGift(s,key,uid,day=TODAY){
+ expireGifts(s,day);
+ const a=s.approvals.find(x=>isTransfer(x)&&x.target===key);
+ if(!a||a.payload.recipient!==uid)throw Error(a?.kind==='积分继承'?'仅指定继承人可领':'仅指定好友可领');
  if(a.claimed)throw Error('积分已领取');
+ if(['已过期','已撤回'].includes(a.status))throw Error('转赠'+a.status);
  if(a.status!=='已通过')throw Error('尚未通过内部审批');
  const {qty,uid:sender}=a.payload,u=s.users.find(x=>x.id===sender);
  if(!s.users.some(x=>x.id===uid&&x.status==='正常'&&x.member))throw Error('接收账户异常');
   if(!u?.member||u.status!=='正常'||u.frozen<qty||u.balance<qty)throw Error('赠送账户或冻结积分异常');
- u.frozen-=qty;spend(s,sender,qty,'转赠支出',key);award(s,uid,qty,'转赠收入',key);a.claimed=NOW;
+ transferBalance(s,{...u,frozen:u.frozen-qty},qty);
+ const action=a.kind==='积分继承'?'继承':'转赠';
+ u.frozen-=qty;spend(s,sender,qty,action+'支出',key);award(s,uid,qty,action+'收入',key);a.claimed=NOW;
+ a.history.push({node:'指定人领取',by:s.users.find(x=>x.id===uid).name,time:NOW,decision:'已领取',opinion:qty+' 分'});
+ audit(s,key,a.kind+'领取',qty+' 分');
+}
+// 部分退订只使用已审批的退订明细，保留出行部分继续履约。券不重复恢复。
+function refundPortion(s,o,r){
+ const p=r.portion;
+ if(!['待出行','已完成'].includes(o.status)||o.partialRefund||o.refund)throw Error('订单不允许再次办理部分退订');
+ if(!Number.isInteger(p.removed)||p.removed<1||p.removed>=r.passengers||!Number.isSafeInteger(p.points)||p.points<0||p.points>(o.pointsUsed||0))throw Error('请核对退订人数及应退积分');
+ const seen=new Set(),reversals=[];
+ for(const part of p.coupons){
+  const used=s.couponFlows.find(f=>f.type==='使用'&&f.order===o.id&&f.coupon===part.id);
+  if(!used||seen.has(part.id)||!Number.isFinite(part.amount)||part.amount<=0||part.amount>used.amount)throw Error('请核对原券及应冲销金额');
+  seen.add(part.id);
+  const original=flowAllocations(used);
+  const shares=apportion(Math.round(part.amount*100),original.map(x=>Math.round(x.amount*100)));
+  const allocations=original.map((x,i)=>({...x,amount:-shares[i]/100}));
+  const sum=parties=>allocations.filter(x=>parties.includes(x.party)).reduce((v,x)=>v+x.amount,0);
+  reversals.push({...used,id:id(s,'QL'),time:NOW,type:'部分冲销',amount:-part.amount,allocations,points:0,product:sum(['product']),channel:sum(['channel','store','region']),supplier:sum(['supplier']),remark:r.number+' · 保留出行部分继续用券'});
+ }
+ if(p.points)award(s,o.uid,p.points,'抵扣退回',o.id);
+ s.couponFlows.unshift(...reversals);
+ o.partialRefund={...clone(p),number:r.number,remaining:r.passengers-p.removed};
+ o.loss=r.loss;o.refund=r.approved;
+ audit(s,o.uid,'部分退订',o.id+' 退现金 '+r.approved+' 元，退 '+p.points+' 分，保留 '+o.partialRefund.remaining+' 人');
+}
+function confirmMemberRefund(s,record){
+ const o=s.orders.find(x=>x.id===record.order),r=o?.refundCase;
+ if(!r||r.status!=='已通过'||!r.approval||r.approval!==record.approval||r.number!==record.refundNo)throw Error('请核对原单和退款审批结果');
+ if(o.status==='已退款'||o.refundExecution?.status==='已完成')throw Error('退款已完成');
+ if(o.refundExecution?.status==='已关闭')throw Error('原退款单已关闭');
+ const amount=Number(String(record.amount).replace(/[^0-9.-]/g,''));
+ const cash=r.portion?r.portion.cash:o.paid;
+ if(!Number.isFinite(cash)||cash<0||cash>o.paid||!Number.isFinite(o.paid)||!Number.isFinite(r.loss)||r.loss<0||r.loss>cash||amount!==r.approved||Math.round((cash-r.loss)*100)!==Math.round(amount*100))throw Error('实收、扣损与审批金额不一致');
+ if(record.status==='已完成'){
+  if(o.refundExecution?.status!=='待回单'||!record.bankFlow||['-','待回单'].includes(record.bankFlow))throw Error('请先完成退款并核对回单');
+  if(r.portion)refundPortion(s,o,r);else refundPayment(s,o,r.loss);
+ }
+ o.refundExecution={...record};
 }
 function refundPayment(s,o,loss){
- if(o.status!=='已完成'&&o.status!=='待出行')throw Error('当前订单不可重复退款');
- if(!Number.isFinite(loss)||loss<0)throw Error('损失金额无效');
- const coupon=s.wallet.find(w=>w.order===o.id&&w.status==='已使用');if(coupon){refundCoupon(s,coupon.id,'有损退款',loss);return o.refund;}
+ if(o.partialRefund||o.status!=='已完成'&&o.status!=='待出行')throw Error('当前订单不可重复退款');
+ if(!Number.isFinite(loss)||loss<0||!Number.isFinite(o.paid)||loss>o.paid)throw Error('损失金额无效');
+ const coupon=s.wallet.find(w=>w.order===o.id&&w.status==='已使用');if(coupon){refundCoupon(s,coupon.id,loss?'有损退款':'全额退款',loss);return o.refund;}
  o.loss=loss;o.refund=Math.max(0,Math.round((o.paid-loss)*100)/100);
  if(o.pointsUsed)award(s,o.uid,o.pointsUsed,'抵扣退回',o.id);
  o.status='已退款';audit(s,o.uid,'订单退款',o.id+' 退现金 '+o.refund+'，退积分 '+(o.pointsUsed||0));return o.refund;
 }
-return {packRows,acquireCoupon,deliverySummary,checkDelivery,expandSchedules,profile,evaluateReturns,gift,receiveGift,refundPayment,pricingTypes,couponPricingMethods,couponPricingLabel,activityOfferScope,validateOfferSelection,validateActivityOfferChange,activityDraft,activityConfig,activityManifest,validateActivityScope,validateActivityPlan,syncActivityManifest,validateApprovedActivity,launchActivityPlan,salesChannels,salesScope,validateSalesScope,checkSalesScope,salesSummary,eligibility,validateEligibility,checkActivityEligibility,eligibilitySummary,pricing,validatePricing,priceSummary,validitySummary,validateValidity,calculatePrice,validateActivityMarketing,previewAutomatic,applyAutomatic,validateCouponAdditional,createPromotion,claimPromotion,stopPromotion,requestCouponAdjustment,couponCategoryTree,couponCategoryPaths,couponMatchesCategories,couponScopeCandidates,compileTemplateScope,templateProductScope,validateActivityCouponScopes,activityProducts,taskScopeBase,taskProductScope,taskSegments,taskAudience,preflightTask,saveCouponTask,cancelCouponTask,runDueCouponTasks,makeCouponOffer,validateCouponOffers,resolveCouponOffer,couponOfferCount,checkCouponAudience,claimCouponEntry,isPoints,minute,businessNow,couponParties,partyName,validateAllocations,splitCouponAmount,flowAllocations,couponRuleFields,couponRuleText,normalizeCouponRules,validateCouponRules,couponValidUntil,couponAllowsOrder,previewCoupon,couponRulesFor,walletRulesFor,deductPoints,refundCoupon,evaluateIncentive,KEY,TODAY,NOW,stores,companies,branches,gradeNames,levels,categories,clone,seed,load,save,id,audit,gradeFor,pointsFor,tiers,validateLevels,validateTiers,request,approve,award,spend,issue,redeem,quote,consumeCoupon,addSchedules,payout};
+return {packRows,acquireCoupon,placement,deliverySummary,deliveryProgress,checkDelivery,expandSchedules,profile,evaluateReturns,expiryRows,runExpiry,isTransfer,gift,closeGift,expireGifts,exchange,receiveGift,refundPayment,confirmMemberRefund,pricingTypes,couponPricingMethods,couponPricingLabel,activityOfferScope,validateOfferSelection,validateActivityOfferChange,activityDraft,activityConfig,activityManifest,validateActivityScope,validateActivityPlan,syncActivityManifest,validateApprovedActivity,launchActivityPlan,salesChannels,salesScope,validateSalesScope,checkSalesScope,salesSummary,eligibility,validateEligibility,checkActivityEligibility,eligibilitySummary,pricing,validatePricing,priceSummary,validitySummary,validateValidity,calculatePrice,validateActivityMarketing,previewAutomatic,applyAutomatic,validateCouponAdditional,createPromotion,claimPromotion,stopPromotion,requestCouponAdjustment,couponCategoryTree,couponCategoryPaths,couponMatchesCategories,couponScopeCandidates,compileTemplateScope,templateProductScope,validateActivityCouponScopes,activityProducts,taskScopeBase,taskProductScope,taskSegments,taskAudience,preflightTask,saveCouponTask,cancelCouponTask,runDueCouponTasks,makeCouponOffer,validateCouponOffers,resolveCouponOffer,couponOfferCount,checkCouponAudience,claimCouponEntry,isPoints,minute,businessNow,couponParties,partyName,validateAllocations,splitCouponAmount,flowAllocations,couponRuleFields,couponRuleText,normalizeCouponRules,validateCouponRules,couponValidUntil,couponAllowsOrder,previewCoupon,couponRulesFor,walletRulesFor,deductPoints,refundCoupon,evaluateIncentive,KEY,TODAY,NOW,stores,companies,branches,gradeNames,levels,categories,clone,seed,load,save,id,audit,gradeFor,pointsFor,tiers,validateLevels,validateTiers,request,approve,award,spend,issue,redeem,quote,consumeCoupon,addSchedules,payout};
 });

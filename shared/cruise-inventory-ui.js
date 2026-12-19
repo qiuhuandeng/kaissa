@@ -335,7 +335,7 @@ function renderTransferForm(){const alternative=draft.type==='舱型替代';let 
 function transferDetail(id){const t=s.transfers.find(x=>x.id===id);open('调拨详情',section(t.id,kv([['调拨类型',E(t.type)],['状态',tag(t.status)],['调整原因',E(t.reason)],['审批单',approvalLink(t.approvalNo)]]))+section('明细',table(['航次／舱型','调出／原占用','调入／实际舱型','间数'],t.lines.map(l=>[E(stockLabel(stock(l.stock))),E(product(l.from)?.name||l.from||l.position),E(product(l.to)?.name||l.to||stock(l.targetStock)?.code),l.quantity]),[280,180,180,70],710))+(t.type==='舱型替代'?section('客人及船方确认',kv([['客人确认',t.guestConfirmed?'已确认':'未确认'],['船方确认',t.supplierConfirmed?'已确认':'未确认'],['补差约定',E(t.difference)]])):'')+section('审批记录',history(t.history)));}
 const priceLabels={adult:'成人价（第一、第二人）',thirdAdult:'第三人成人',thirdChild:'第三人儿童',fourthAdult:'第四人成人',fourthChild:'第四人儿童',single:'单房差',singleSettlement:'单房差结算价',port:'港务税',service:'服务费'};
 function voyagePrice(id){const v=voyage(id),st=s.stocks.find(st=>st.voyage===id);if(!st){form='price-empty';open('航次价格',section(titleV(v),'<div class="cvi-empty">本航次尚无已入库舱型</div>'));return;}priceDetail(st.id);}
-function priceHistory(id){s=M.read();detailId=id;form='price-history';const requests=s.priceRequests.filter(r=>r.rows.some(l=>stock(l.stock)?.voyage===id));open('调价记录',section(titleV(voyage(id)),table(['调价单／规则','适用明细','状态','操作'],requests.map(r=>[E(r.id)+sub(r.rule),r.rows.filter(l=>stock(l.stock)?.voyage===id).length+' 条',tag(r.status),btn('price-request-detail','详情',r.id)+(r.status==='待审批'?approvalLink(r.approvalNo):r.status==='已退回'&&r.rows.every(row=>row.settlement||row.channel==='B2C零售价')&&['预售','在售','截止'].includes(voyage(id).status)?btn('retry-price','重提',r.id):'')]),[0,90,90,150],0)));}
+function priceHistory(id){s=M.read();detailId=id;form='price-history';const requests=s.priceRequests.filter(r=>r.rows.some(l=>stock(l.stock)?.voyage===id));open('调价记录',section(titleV(voyage(id)),table(['调价单／规则','适用明细','状态','操作'],requests.map(r=>[E(r.id)+sub(r.rule),r.rows.filter(l=>stock(l.stock)?.voyage===id).length+' 条',tag(r.status),btn('price-request-detail','详情',r.id)+(r.status==='待审批'?approvalLink(r.approvalNo):r.status==='已退回'&&r.rows.every(row=>row.settlement||row.charter||row.channel==='B2C零售价')&&['预售','在售','截止'].includes(voyage(id).status)?btn('retry-price','重提',r.id):'')]),[0,90,90,150],0)));}
 function priceDetail(id){form='price-detail';detailId=id;const st=stock(id),channel='B2C零售价';draft={stock:id,channel,price:M.normalizePrice(st.prices[channel]),reason:'航次价格更新'};renderPriceDetail();}
 function renderPriceDetail(){
  const st=stock(draft.stock), p=draft.price, v=voyage(st.voyage), capacity=M.priceCapacity(st,s);
@@ -375,7 +375,8 @@ function renderSettlementPrices(){
   field('返点扣除基数','rebateBasis',draft.rebateBasis,'select',[{value:'',label:'请选择基数'},...Object.entries(M.settlementRebateBases).map(([value,label])=>({value,label}))])+
   field('调价原因','reason',draft.reason,'textarea',null,true))):'';
  open('门店与渠道结算价',grid(field('航次／舱型','stock',st.id,'select',s.stocks.filter(item=>item.voyage===v.id)
-  .map(item=>({value:item.id,label:stockLabel(item)}))))+current+editor,
+  .map(item=>({value:item.id,label:stockLabel(item)}))))+current+
+  section('包船梯度价',E(M.charterText(M.charterRate(st.id,M.charterDay,s)))+(s.priceRequests.find(r=>r.status==='待审批'&&r.rows.some(l=>l.stock===st.id&&l.charter))?'　调价待审批':''))+editor,
   '<a class="crp-btn" href="../channel/pricing.html?stock='+encodeURIComponent(st.id)+'&amp;mode='+(editable?'edit':'view')+'">包船梯度价</a>'+btn('price-detail','返回航次价格',st.id,'crp-btn')+'<span class="crp-spacer"></span>'+
   ((st.settlementRules||[]).length?btn('export-settlement-prices','导出结算价',st.voyage,'crp-btn'):'')+
   (editable&&draft.id?btn('settlement-prices','新增结算价',st.id,'crp-btn'):'')+(editable?btn('submit-settlement-price','提交审批','','crp-btn primary'):''));
@@ -385,6 +386,7 @@ function priceVoyageChoices(){return '<div class="cvi-price-voyages">'+s.voyages
 function renderBatchPrice(){let body=section('本次航次',priceVoyageChoices())+section('适用范围',grid(field('船只','ship',draft.ship,'select',[{value:'',label:'全部船只'},...R.ships.map(x=>({value:x.id,label:x.name}))])+field('舱型','code',draft.code,'select',[{value:'',label:'全部舱型'},...[...new Set(s.stocks.map(st=>st.code))]])+field('出发起日','start',draft.start,'date')+field('出发止日','end',draft.end,'date')+field('票价项目','field',draft.field,'select',Object.entries(priceLabels).filter(([value])=>value!=='singleSettlement').map(([value,label])=>({value,label})))));body+=section('价格规则',grid(field('规则类型','rule',draft.rule,'select',['季节价','早鸟价','尾单价','节假日加价'])+(draft.rule==='季节价'?field('季节','season',draft.season,'select',['旺季','平季','淡季']):'')+(['早鸟价','尾单价'].includes(draft.rule)?field('报价日期','asOf',draft.asOf,'date')+field(draft.rule==='早鸟价'?'至少提前天数':'出发前最多天数','days',draft.days,'number'):'')+field('调整方式','mode',draft.mode,'select',['指定价格','折扣','加价'])+field(draft.mode==='折扣'?'折扣后比例（%）':'金额','value',draft.value,'number')+field('补录缺失的单房差结算价','singleSettlementDefault',draft.singleSettlementDefault??'','number')+field('调整原因','reason',draft.reason,'textarea',null,true)));if(preview)body+=section('价格预览',priceRows(preview));open('批量调价',body,btn('close','取消','','crp-btn')+'<span class="crp-spacer"></span>'+btn('preview-price','预览价格','','crp-btn')+btn('submit-price','提交审批','','crp-btn primary'));}
 function priceRows(rows){
  return '<div class="cvi-price-preview">'+table(['航次／舱型','渠道','调整前','调整后'],rows.map(l=>{
+  if(l.charter)return [E(stockLabel(stock(l.stock))),E(l.channel),E(M.charterText(l.before)),E(M.charterText(l.after))];
   if(l.settlement){
    const describe=rule=>rule?E(M.ruleLabel(rule))+'<br>'+E(settlementPeriod(rule))+'<br>'+settlementAmounts(rule):'—';
    return [E(stockLabel(stock(l.stock))),E(l.channel),describe(l.before),describe(l.after)];
@@ -511,7 +513,7 @@ function handleClick(event){const t=event.target.closest('[data-ci],[data-tab],[
  if(a==='submit-settlement-price'){sync();const r=M.submitSettlementPrice(draft.stock,draft,draft.reason);close();render();priceRequestDetail(r.id);return toast('结算价已提交审批');}
  if(a==='export-settlement-prices')return exportSettlementPrices(id);
  if(a==='price-detail')return priceDetail(id);if(a==='submit-price-detail'){sync();const v=stock(draft.stock).voyage;M.submitPriceDetail(draft.stock,draft.channel,draft.price,draft.reason);close();render();priceHistory(v);return toast('调价申请已提交审批');}
- if(a==='retry-price'){const r=s.priceRequests.find(x=>x.id===id),row=r.rows[0];if(row.settlement)return settlementPrices(row.stock,{...row.after,id:row.before?.id},r.reason);if(r.rule==='单项舱价'||!r.start){form='price-detail';detailId=row.stock;draft={stock:detailId,channel:row.channel,price:M.normalizePrice(row.after),reason:r.reason};return renderPriceDetail();}form='batch-price';preview=null;draft={...M.clone(r),voyages:[...new Set(r.rows.map(l=>stock(l.stock).voyage))],id:'',rows:[],history:[],approvalNo:''};return renderBatchPrice();}if(a==='batch-price')return batchPrice(id);if(a==='preview-price'){sync();preview=M.pricePreview(M.read(),draft);return renderBatchPrice();}
+ if(a==='retry-price'){const r=s.priceRequests.find(x=>x.id===id),row=r.rows[0];if(row.charter){location.href='../channel/pricing.html?mode=edit&stock='+encodeURIComponent(row.stock)+'&retry='+encodeURIComponent(r.id);return;}if(row.settlement)return settlementPrices(row.stock,{...row.after,id:row.before?.id},r.reason);if(r.rule==='单项舱价'||!r.start){form='price-detail';detailId=row.stock;draft={stock:detailId,channel:row.channel,price:M.normalizePrice(row.after),reason:r.reason};return renderPriceDetail();}form='batch-price';preview=null;draft={...M.clone(r),voyages:[...new Set(r.rows.map(l=>stock(l.stock).voyage))],id:'',rows:[],history:[],approvalNo:''};return renderBatchPrice();}if(a==='batch-price')return batchPrice(id);if(a==='preview-price'){sync();preview=M.pricePreview(M.read(),draft);return renderBatchPrice();}
  if(a==='submit-price'){sync();const r=M.submitPrice(draft,preview);close();render();priceRequestDetail(r.id);return toast('批量调价已提交审批');}if(a==='price-request-detail')return priceRequestDetail(id);
  if(a==='logs'||a==='lock-logs')return logDrawer(a==='lock-logs');if(a==='export')return exportCsv();
  }catch(e){error(e);}}
@@ -539,6 +541,7 @@ if(kind==='inventory'||kind==='voyages'){
  if(s.priceRequests.some(r=>r.id===id))priceRequestDetail(id);
  else if(s.transfers.some(t=>t.id===id))transferDetail(id);
  else if(entryParams.get('action')==='price'&&voyage(voyageId))voyagePrice(voyageId);
+ else if(stock(id)&&entryParams.get('action')==='settlement')settlementPrices(id);
  else if(stock(id))stockDetail(id);
  else if(voyage(id))voyageDetail(id,entryParams.get('tab')==='products'?'关联产品':'基本信息');
 }

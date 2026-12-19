@@ -1,7 +1,7 @@
 /* Member and marketing requests use the existing approval center and business store. */
 (function(root){'use strict';
 const M=root.CaesarCenters,C=root.ApprovalConfigModel;
-const matters=['积分转赠','特价产品关闭积分',...C.scenes.filter(s=>s.group==='会员与营销').map(s=>s.name)];
+const matters=['积分继承','积分转赠','特价产品关闭积分',...C.scenes.filter(s=>s.group==='会员与营销').map(s=>s.name)];
 const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>'¥'+Number(n||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const marketing=a=>['活动报批','活动变更','券作废','券恢复'].includes(a.kind);
@@ -11,7 +11,11 @@ function records(view='todo'){
     const status=pending?(view==='mine'?'审批中':'待审批'):a.status==='已驳回'?'已拒绝':a.status;
     const detail=[['申请原因',a.reason],['申请附件',a.attachment||'无'],['审批模板',a.approvalTemplate?a.approvalTemplate.name+' V'+a.approvalTemplate.version:'原申请流程'],['审批进度',(Math.min(a.step+1,a.nodes.length))+' / '+a.nodes.length]];
     let sourceHref=u?'../member/member-detail.html?uid='+encodeURIComponent(u.id):'../member/members.html';
-    if(isMarketing&&activity?.flowVersion>=2){
+    if(M.isTransfer(a)){
+      const recipient=s.users.find(x=>x.id===a.payload.recipient);
+      detail.push(['原持有人',u?.name+' · 尾号 '+u?.phone.slice(-4)],['指定接收人',recipient?.name+' · 尾号 '+recipient?.phone.slice(-4)],['积分数量',a.payload.qty+' 分'],['本人确认',a.payload.confirmed||a.time],['领取期限',a.expires||'未设置'],['领取情况',a.claimed||a.status]);
+      if(a.kind==='积分继承')detail.push(['申报关系',a.payload.relationship],['材料说明',a.payload.evidence],['审核说明','请人工核对关系和本人意愿。仅办理指定积分，不转移券、等级或其他权益。']);
+    }else if(isMarketing&&activity?.flowVersion>=2){
       sourceHref='../marketing/activity-detail.html?id='+encodeURIComponent(activity.id);const plan={...activity,...(a.payload.activityConfig||activity.approvedConfig||{})};
       detail.push(['活动名称',plan.name],['投放计划',M.deliverySummary(plan)],['活动级别',plan.level],['活动周期',plan.start+' 至 '+plan.end],['应收目标',money(plan.target)],['负责人',plan.owner],['法人主体',plan.company],['销售范围',M.salesSummary(plan.salesScope||{})],['参与资格',(plan.delivery?.scene==='专场'?'仅限本场受邀客户':M.eligibilitySummary(plan.eligibility||{}))],['自动优惠',(plan.autoPromotions||[]).map(r=>r.name+'；'+(r.kind==='nth'?'第'+r.nth+'名成人优惠':M.priceSummary({threshold:r.threshold,amount:r.amount,pricing:{method:r.kind,rate:r.rate,cap:r.cap}}))+'；'+r.scope.productIds.join('、')+'；团期 '+r.scope.scheduleIds.join('、')+'；'+r.allocations.map(x=>M.partyName(x.party)+' '+x.percent+'%').join('／')).join('；')||'无'],['关联券',(plan.couponOffers||[]).map(o=>o.templateSnapshot.name+' V'+o.templateSnapshot.version+'；'+o.tierIds.join('、')+'；'+o.total+'张／每人'+o.perUser+'张；'+o.start+' 至 '+o.end).join('；')||'无'],['产品与团期',M.activityManifest(s,plan).map(r=>r.productName+' '+r.id+'；'+r.autoRules.join('、')+'；'+r.coupons.join('、')).join('；')],['团期准入',plan.schedulePolicy==='empty'?'启售且未收客':'启售'],['自动优惠叠加',plan.autoStrategy==='sum'?'累计优惠':'择优一条'],['券及积分叠加',plan.autoCouponStack===false?'不允许':'允许，仍遵守券与积分规则']);
       if(plan.flowVersion===3)for(let i=detail.length-1;i>=0;i--)if(['自动优惠','自动优惠叠加','券及积分叠加'].includes(detail[i][0]))detail.splice(i,1);
@@ -34,7 +38,7 @@ function records(view='todo'){
       }
       if(links[a.kind])sourceHref='../member/'+links[a.kind]+'.html';
     }
-    return {memberMarketing:true,no:a.id,matter:a.kind,source:a.kind==='特价产品关闭积分'?'产品中心':isMarketing?'营销中心':'会员中心',scopes:pending?['todo','mine','overview']:['mine','overview'],status,applicant:a.applicant,applicantRole:a.kind==='特价产品关闭积分'?'产品经理':a.kind==='积分转赠'?'会员本人':isMarketing?'营销运营':'会员运营',businessTitle:isMarketing?activity?.name||a.target:(u?.name?u.name+' · ':'')+a.kind,businessNo:a.target,context:isMarketing?activity?.company||'':a.uid,impact:a.kind==='积分转赠'?a.payload.qty+' 积分':['券作废','券恢复'].includes(a.kind)?a.kind:isMarketing?money(activity?.target):a.kind==='人工调级'?(a.old||a.payload.old)+' → '+(a.grade||a.payload.grade):a.payload.amount?Number(a.payload.amount).toLocaleString('zh-CN')+' 积分':a.kind,node:pending?a.nodes[a.step]:'审批结束',due:pending?'待处理':'已结束',appliedAt:a.time.slice(0,10),detail,sourceHref,flow:[['提交',a.time+' / '+a.applicant],...a.history.map(h=>[h.time,h.node+' / '+h.by+' / '+h.decision+' / '+h.opinion])],opinion:a.history.at(-1)?.opinion||''};
+    return {memberMarketing:true,no:a.id,matter:a.kind,source:a.kind==='特价产品关闭积分'?'产品中心':isMarketing?'营销中心':'会员中心',scopes:pending?['todo','mine','overview']:['mine','overview'],status,applicant:a.applicant,applicantRole:a.kind==='特价产品关闭积分'?'产品经理':M.isTransfer(a)?'会员本人':isMarketing?'营销运营':'会员运营',businessTitle:isMarketing?activity?.name||a.target:(u?.name?u.name+' · ':'')+a.kind,businessNo:a.target,context:isMarketing?activity?.company||'':a.uid,impact:M.isTransfer(a)?a.payload.qty+' 积分':['券作废','券恢复'].includes(a.kind)?a.kind:isMarketing?money(activity?.target):a.kind==='人工调级'?(a.old||a.payload.old)+' → '+(a.grade||a.payload.grade):a.payload.amount?Number(a.payload.amount).toLocaleString('zh-CN')+' 积分':a.kind,node:pending?a.nodes[a.step]:'审批结束',due:pending?'待处理':'已结束',appliedAt:a.time.slice(0,10),detail,sourceHref,flow:[['提交',a.time+' / '+a.applicant],...a.history.map(h=>[h.time,h.node+' / '+h.by+' / '+h.decision+' / '+h.opinion])],opinion:a.history.at(-1)?.opinion||''};
   });
 }
 function render(item){

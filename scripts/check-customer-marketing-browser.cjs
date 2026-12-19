@@ -102,7 +102,7 @@ const assert=require('node:assert/strict'),log=console.log;
   }
   { // 转赠、审批、指定好友领取
    await go('client/member-benefits.html?x=1#points');
-   await click('[data-account=gift]');const key=await ev(()=>CaesarCenters.load().approvals[0].target);
+   await click('[data-account=send]');await click('[data-account=review]');await click('[data-account=gift]');const key=await ev(()=>CaesarCenters.load().approvals[0].target);
    await go('merchant/approval/approvals.html');
    await p.locator('tr').filter({hasText:'积分转赠'}).getByText('审批',{exact:true}).first().click();
    await p.waitForTimeout(240);
@@ -263,6 +263,67 @@ const assert=require('node:assert/strict'),log=console.log;
    await p.waitForTimeout(220);
    assert.ok(await p.locator('[data-account=activity]').count());
    assert.deepEqual(errors,[]);log("✓ 专场二维码与邀请专属入口");
+  }
+  { // 航次调价预览、送审、审批生效、实际开单与反查
+   const stock='HC-IDEAL-20261112|BA',pricing='merchant/channel/pricing.html?stock='+encodeURIComponent(stock)+'&mode=edit',inv='merchant/cruise/inventory.html?id='+encodeURIComponent(stock);
+   await go(inv);
+   await p.getByText('舱位价格',{exact:true}).last().click();
+   await p.getByText('门店与渠道结算价',{exact:true}).last().click();
+   await click('a[href*="channel/pricing"]');
+   await p.waitForTimeout(310);
+   assert.match(await txt('[data-cut="硬切"][data-rooms="50"]'),/10,200/);
+   assert.match(await txt('[data-cut="软切"][data-rooms="101"]'),/501,750/);
+   await p.fill('#qty','0');
+   assert.match(await txt('#result'),/舱房数/);
+   await p.fill('#qty','50');
+   await p.fill('[aria-label="第2档起订间数"]','55');
+   assert.match(await txt('#cabinBody'),/55–100/);
+   await p.fill('[aria-label="第2档起订间数"]','50');
+   await p.fill('[aria-label="第2档硬切单价"]','4400');
+   await click('#reviewButton');
+   assert.match(await txt('#afterPrice'),/4,400/);
+   await click('#submitCharter');
+   await p.waitForTimeout(200);
+   assert.match(await txt('#result'),/225000/);
+   await click('#application a[href*=approvalNo]');
+   await p.waitForTimeout(340);
+   assert.match(await txt(),/包船梯度价/);
+   await p.fill('#approvalOpinion','核对硬切新价与有效期');
+   await click('#approvalSubmitBtn');
+   await p.waitForTimeout(240);
+   await go('merchant/sales/booking.html?from=quote&product=理想号地中海邮轮&type=cruise');
+   await p.selectOption('#charterCut','硬切');const amountBox='[data-composition-input][data-composition-field=cabinCount]';
+   await p.fill(amountBox,'50');
+   await p.locator(amountBox).blur();
+   assert.match(await txt('#priceDecision'),/TJ-.*220,000/);
+   assert.match(await txt('#feeLines'),/220,000/);
+   await go(pricing);
+   assert.match(await txt('#currentRule'),/4,400/);
+   await click('#returnStock');
+   await p.waitForTimeout(300);
+   assert.match(await txt(),/硬切 ¥4,400/);
+   assert.deepEqual(errors,[]);log("✓ 航次调价预览、送审、审批生效、实际开单与反查");
+  }
+  { // 首单自动建档后小程序登录与集团查询
+   await go('merchant/sales/booking.html?from=quote&product=三亚亲子5日游&type=free');
+   await p.fill('#contactName','顾晴');
+   await p.fill('#contactPhone','13987651234');
+   await p.selectOption('#orderProcessMode','pending');
+   await click('#createOrder');
+   await p.waitForTimeout(270);
+   assert.deepEqual(await ev(()=>{const s=CaesarCenters.load(),o=s.orders[0],u=s.users.find(x=>x.phone==='13987651234');return [o.status,u?.name,u?.id===o.uid,u?.count]}),['待确认','顾晴',true,1]);
+   await go('client/member-benefits.html?x=1#login');
+   await p.fill('#loginPhone','13987651234');
+   await p.fill('#nickname','晴天');
+   await click('[data-account=login]');
+   await click('a[href="#orders"]');
+   await p.waitForTimeout(150);
+   assert.match(await txt('#personalAssets'),/三亚亲子/);
+   await go('admin/members.html');
+   await p.fill('[data-filter=uid]','13987651234');
+   await click('#cxFilters button[type=submit]');
+   assert.match(await txt('tbody'),/顾晴/);
+   assert.deepEqual(errors,[]);log("✓ 首单自动建档后小程序登录与集团查询");
   }
  }finally{await b.close()}
 })().catch(e=>{console.error(String(e.stack).slice(0,1100));process.exitCode=1});

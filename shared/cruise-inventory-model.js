@@ -309,6 +309,38 @@ function checkSettlementRule(st,before,after){
    rule.start<=(after.end||'9999-12-31')&&after.start<=(rule.end||'9999-12-31'));
  if(overlap)throw Error('同一适用对象的价格有效期重叠，请改日期或修改原规则');
 }
+// 以航次和舱型为单位保留历次批准的包船报价。按报价当天选用最近批准且在有效期内的版本。
+// 与会员营销、销售订单样例的业务日一致，避免用机器日期给历史航次报价。
+const charterDay='2026-10-22';
+function charterRate(stock,day=charterDay,s=raw()){
+ const st=s.stocks.find(x=>x.id===stock);
+ return st?.charterRates?.find(rule=>rule.start<=day&&(!rule.end||day<=rule.end))||null;
+}
+function charterText(rule){
+ if(!rule)return '沿用通用梯度价';
+ const period=rule.start?rule.start+(rule.end?' 至 '+rule.end:' 起'):'通用梯度价';
+ return [period,...rule.cabins.map(([min,hard,soft],i,list)=>{
+  const range=list[i+1]?min+'–'+(list[i+1][0]-1)+' 间':min+' 间起';
+  return range+' 硬切 ¥'+money(hard)+' / 软切 ¥'+money(soft);
+ })].join(' · ');
+}
+function submitCharterPrice(stock,data){
+ const s=read(),st=find(s.stocks,stock);
+ if(!['预售','在售','截止'].includes(find(s.voyages,st.voyage).status))throw Error('该航次不能调价');
+ const {start,end='',cabins}=data,reason=String(data.reason||'').trim();
+ if(!reason)throw Error('请填写调价原因');
+ if(!settlementDate(start)||end&&(!settlementDate(end)||end<start))throw Error('请核对价格有效期');
+ if(start>find(s.voyages,st.voyage).date)throw Error('报价生效日期不能晚于开航日');
+ if(!Array.isArray(cabins)||cabins[0]?.[0]!==1||cabins.some((row,i)=>row.length!==3||!Number.isSafeInteger(row[0])||i&&row[0]<=cabins[i-1][0]||row.slice(1).some(n=>!Number.isFinite(n)||n<=0||Math.round(n*100)/100!==n)))throw Error('包船阶梯从 1 间起递增，硬切和软切单价均须为正数，最多两位小数');
+ if(s.priceRequests.some(r=>r.status==='待审批'&&r.rows.some(l=>l.charter&&l.stock===stock)))throw Error('该舱型已有包船调价待审批');
+ const prev=charterRate(stock,start,s);
+ if((prev?.request||'')!==(data.previousRequest||''))throw Error('原包船报价已变化，请重新核对');
+ const before=prev||data.fallback||null,id=uid(s,'TJ'),after={start,end,cabins:clone(cabins),request:id};
+ const row={stock,channel:'包船梯度价',charter:true,before:clone(before),after};
+ const r={id,rule:'包船梯度价',reason,rows:[row],history:[]};
+ request(s,'price',r);s.priceRequests.unshift(r);
+ log(s,'价格申请',stock,id+' 包船梯度价待审批');write(s);return r;
+}
 function submitSettlementPrice(stock,data,reason){
  const s=read(),st=find(s.stocks,stock);
  if(!['预售','在售','截止'].includes(find(s.voyages,st.voyage).status))throw Error('已开航或结束航次不能调价');
@@ -412,12 +444,18 @@ function decide(no,decision,opinion){const s=read(),a=find(s.approvals,no),r=fin
  if(a.kind==='transfer')checkTransfer(s,r,true);else for(const l of r.rows){
   const st=find(s.stocks,l.stock);
   if(!['预售','在售','截止'].includes(find(s.voyages,st.voyage).status))throw Error('航次已执行或结束，请退回原调价申请');
-  if(l.settlement)checkSettlementRule(st,l.before,l.after);
+  if(l.charter){
+    const prev=charterRate(l.stock,l.after.start,s);
+    if(prev?.request!==l.before?.request)throw Error('原包船报价已变化，请退回重新核对');
+   }else if(l.settlement)checkSettlementRule(st,l.before,l.after);
   else if(JSON.stringify(st.prices[l.channel])!==JSON.stringify(l.before))throw Error('申请后原价已改变，请退回重新核对');
  }
  if(a.kind==='price')for(const l of r.rows){
   const st=find(s.stocks,l.stock);
-  if(l.settlement){
+  if(l.charter){
+   (st.charterRates??=[]).unshift(clone(l.after));
+   log(s,'包船调价审批通过',l.stock,r.id+' '+charterText(l.after));
+  }else if(l.settlement){
    st.settlementRules=[...(st.settlementRules||[]).filter(rule=>rule.id!==l.after.id),clone(l.after)];
    log(s,'结算价审批通过',l.stock,r.id+' '+l.channel+' · '+l.after.start+(l.after.end?' 至 '+l.after.end:''));
   }else{
@@ -426,10 +464,10 @@ function decide(no,decision,opinion){const s=read(),a=find(s.approvals,no),r=fin
    log(s,'价格生效',l.stock,r.id+' '+l.channel+' 首人票价 '+l.before.first+' → '+l.after.first);
   }
  }
- r.status=r.rows?.[0]?.settlement?'已通过':'已生效';a.status='已通过';}else{r.status='已退回';a.status='已退回';}a.opinion=opinion;r.history.push({at:stamp(),text:a.status+'：'+(opinion||'已核对')});write(s);return r;}
+ r.status=r.rows?.[0]?.settlement||r.rows?.[0]?.charter?'已通过':'已生效';a.status='已通过';}else{r.status='已退回';a.status='已退回';}a.opinion=opinion;r.history.push({at:stamp(),text:a.status+'：'+(opinion||'已核对')});write(s);return r;}
 function savePromotion(data){const s=read();if(!s.stocks.some(st=>st.voyage===data.voyage&&st.code===data.code))throw Error('所选航次尚无对应舱型');if(data.end<data.start)throw Error('活动结束日期早于开始日期');if(!Number.isFinite(+data.value)||data.value<0||(['第2人折扣','限时折扣'].includes(data.type)&&data.value>100))throw Error('请核对促销优惠数值');const old=s.promotions.find(p=>p.id===data.id),row={...clone(data),id:old?.id||uid(s,'CX'),history:[...(old?.history||[]),{at:stamp(),text:'保存促销适用条件'}]};if(old)s.promotions[s.promotions.indexOf(old)]=row;else s.promotions.unshift(row);log(s,'促销设置',row.id,row.name);write(s);return row;}
 function quote(p,promo){const base=p.first+p.second+(promo?.type==='两大一小优惠'?p.child:0);const discount=!promo?0:promo.type==='第2人折扣'?p.second*(1-promo.value/100):promo.type==='限时折扣'?base*(1-promo.value/100):Number(promo.value);const tax=p.feeMode==='另收'?(p.port+p.service+p.fuel)*(promo?.type==='两大一小优惠'?3:2):0;const round=n=>Math.round(n*100)/100;return {fare:round(base),discount:round(Math.min(base,discount)),tax:round(tax),total:round(Math.max(0,base-discount)+tax)};}
-function approvalRecords(){const s=read();return s.approvals.map(a=>{const r=a.review;return {no:a.id,cruiseInventory:true,matter:matters[a.kind],source:'邮轮中心',scopes:['todo','mine','overview'],status:a.status,applicant:'邮轮团控王强',applicantRole:'邮轮团控',businessTitle:a.kind==='transfer'?r.type:r.rule,businessNo:r.id,context:a.kind==='transfer'?r.lines.length+'条调拨':r.rows.length+'条舱价',impact:a.kind==='transfer'?r.lines.reduce((n,l)=>n+Number(l.quantity),0)+' 间':'价格变更',risk:'',riskLevel:'normal',node:a.status==='待审批'?'邮轮业务负责人':'已处理',due:a.status==='待审批'?'待处理':'已完成',appliedAt:a.at.slice(0,10),sourceHref:'../cruise/'+pages.inventory+'?id='+encodeURIComponent(r.id),detail:[['申请单号',r.id],['申请事项',matters[a.kind]],['调整原因',r.reason||r.rule],['生效方式',r.rows?.[0]?.settlement?'审批通过后按价格有效期使用':'审批通过后生效']],flow:[[a.at,'提交审批'],...(a.opinion?[[a.at,a.opinion]]:[])],opinion:a.opinion||'已核对（原型）'};});}
+function approvalRecords(){const s=read();return s.approvals.map(a=>{const r=a.review;return {no:a.id,cruiseInventory:true,matter:matters[a.kind],source:'邮轮中心',scopes:['todo','mine','overview'],status:a.status,applicant:'邮轮团控王强',applicantRole:'邮轮团控',businessTitle:a.kind==='transfer'?r.type:r.rule,businessNo:r.id,context:a.kind==='transfer'?r.lines.length+'条调拨':r.rows.length+'条舱价',impact:a.kind==='transfer'?r.lines.reduce((n,l)=>n+Number(l.quantity),0)+' 间':'价格变更',risk:'',riskLevel:'normal',node:a.status==='待审批'?'邮轮业务负责人':'已处理',due:a.status==='待审批'?'待处理':'已完成',appliedAt:a.at.slice(0,10),sourceHref:'../cruise/'+pages.inventory+'?id='+encodeURIComponent(r.id),detail:[['申请单号',r.id],['申请事项',matters[a.kind]],['调整原因',r.reason||r.rule],['生效方式',r.rows?.[0]?.settlement||r.rows?.[0]?.charter?'审批通过后按价格有效期使用':'审批通过后生效']],flow:[[a.at,'提交审批'],...(a.opinion?[[a.at,a.opinion]]:[])],opinion:a.opinion||'已核对（原型）'};});}
 function approvalHtml(item){
  const s=read(),a=find(s.approvals,item.no),record=a.review;
  const transfer=a.kind==='transfer';
@@ -441,6 +479,7 @@ function approvalHtml(item){
    fourthChild:'第四人儿童',single:'单房差',singleSettlement:'单房差结算价',port:'港务税',service:'服务费',
    childMinMonths:'儿童最小月龄',childMaxMonths:'儿童最大月龄'};
   rows=record.rows.map(line=>{
+   if(line.charter)return [line.stock,line.channel,charterText(line.before),charterText(line.after)];
    if(line.settlement){
     const describe=rule=>rule?ruleLabel(rule)+' · '+rule.start+(rule.end?' 至 '+rule.end:' 起')+' · '+Object.entries(rule.rates).map(([key,value])=>settlementFields[key]+' ¥'+value).join('／')+' · '+rebateLabel(rule.rebate):'—';
     return [line.stock,line.channel,describe(line.before),describe(line.after)];
@@ -455,5 +494,5 @@ function approvalHtml(item){
   +rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  return list+(record.type==='舱型替代'?'<p>'+esc('客人确认：'+(record.guestConfirmed?'已确认':'未确认')+'；船方确认：'+(record.supplierConfirmed?'已确认':'未确认')+'；补差约定：'+record.difference)+'</p>':'');
 }
-root.CaesarCruiseInventory={KEY,clone,esc,money,channels,origins,priceChannels,products,states,stateLabel,active,matters,pages,stamp,voyageId,key,seed,read,write,count,warning,used,availability,poolDimension,nextStates,saveVoyage,changeStatus,dispositionWays,recordDisposition,savePool,reserve,release,saveRules,submitTransfer,pricePreview,submitPrice,submitPriceDetail,submitSettlementPrice,settlementPolicy,settlementFields,settlementKeys,settlementRebateBases,rebateLabel,ruleLabel,decide,savePromotion,quote,approvalRecords,approvalHtml,importReceipts,stockOwnership,expire,checkTransfer,normalizePrice,priceCapacity};
+root.CaesarCruiseInventory={KEY,clone,esc,money,channels,origins,priceChannels,products,states,stateLabel,active,matters,pages,stamp,voyageId,key,seed,read,write,count,warning,used,availability,poolDimension,nextStates,saveVoyage,changeStatus,dispositionWays,recordDisposition,savePool,reserve,release,saveRules,submitTransfer,pricePreview,submitPrice,submitPriceDetail,submitCharterPrice,charterDay,charterRate,charterText,submitSettlementPrice,settlementPolicy,settlementFields,settlementKeys,settlementRebateBases,rebateLabel,ruleLabel,decide,savePromotion,quote,approvalRecords,approvalHtml,importReceipts,stockOwnership,expire,checkTransfer,normalizePrice,priceCapacity};
 })(typeof window==='undefined'?globalThis:window);

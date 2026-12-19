@@ -11,6 +11,7 @@ W,H=landscape(A4)
 dst=(Path('../../../output/pdf')/'航服业务操作手册.pdf').resolve()
 dst.parent.mkdir(parents=True,exist_ok=True)
 c=canvas.Canvas(str(dst),pagesize=(W,H),pageCompression=1,lang='zh-CN')
+c.setCreator('凯撒旅游 · 航服中心')
 c.setTitle('航服业务操作手册｜从购票需求到财务凭证')
 c.setAuthor('凯撒旅游 · 航服中心')
 c.setSubject('业务部门图文指南 · 按岗位查找页面、数据来源、操作步骤及交接事项')
@@ -25,8 +26,8 @@ for st in Path('guide.txt').read_text(encoding='utf8').splitlines():
     cols=st.split('|')
     if len(cols)!=10:raise ValueError((len(cols),cols))
     data.append(cols)
-num={v[1]:i+4 for i,v in enumerate(data)}
-total=len(data)+3
+num={v[1]:i+5 for i,v in enumerate(data)}
+total=len(data)+5
 def tx(x,y,t,s=11,co=ink,f='M',al='left'):
     c.setFont(f,s);c.setFillColor(C(co));getattr(c,{'left':'drawString','center':'drawCentredString','right':'drawRightString'}[al])(x,H-y,t)
 def tw(t,s=11,f='M'):return fm.stringWidth(t,f,s)
@@ -65,7 +66,10 @@ def plane(x,y,size,rot=0,col=blue):
     p.close();c.setFillColor(C(col));c.drawPath(p,stroke=0,fill=1);c.restoreState()
 def start(n,title,sec=0):
     global page
-    page=n;c.bookmarkPage('P'+str(n));c.addOutlineEntry(title,'P'+str(n),level=1 if sec and (n>4 and int(data[n-5][0])==sec) else 0,closed=False)
+    page=n;c.bookmarkPage('P'+str(n))
+    if sec and (n==5 or int(data[n-6][0])!=sec):
+        c.addOutlineEntry(f'{sec:02d}    '+topics[sec],'P'+str(n),level=0,closed=True)
+    c.addOutlineEntry(title,'P'+str(n),level=1 if sec else 0,closed=False)
 def foot(ac=blue):
     line(36,556,W-36,556)
     tx(36,575,'凯撒旅游   /   航服中心      ·      业务操作手册',9,muted)
@@ -149,12 +153,14 @@ def index():
     start(3,'操作目录')
     band('使用指南    /    操作目录','点击条目直达操作页    ·    每页底部可返回目录',blue)
     tx(36,76,'按手头的任务查找',22,navy,'B')
-    tx(W-36,74,'橙框标出截图中的关键入口或核对字段',10.4,muted,'M','right')
+    tx(323,74,'橙框标出关键入口或核对字段',10.2,muted)
+    for x,name,p in [(544,'04    第一次使用',4),(680,'56    常见问题速查',total)]:
+        box(x,54,125,28,hint,4);tx(x+12,72,name,10.4,blue,'B');tip(x+112,68);jump(p,x,54,125,28)
     cw=(W-72-34)/3
     for i,hd in enumerate(['销售、计调、采购与票务','出票、售后与结算经办','对账经办、出纳与会计']):
         x=36+i*(cw+17);box(x,96,cw,30,navy,4);tx(x+11,116,hd,11.8,white,'B')
         for k,r in enumerate(data[i*17:i*17+17]):
-            j=i*17+k+4;yy=128+k*24.15;ac=palette[int(r[0])]
+            j=i*17+k+5;yy=128+k*24.15;ac=palette[int(r[0])]
             tx(x+8,yy+16.5,f'{j:02d}',10.3,ac,'D')
             if tw(r[2],10.8)>cw-38:print('index width',j)
             tx(x+33,yy+16.5,r[2],10.8,ink)
@@ -180,11 +186,11 @@ def routepage(n,r):
         tx(x+13,439,a,11.8,ac,'B');para(x+13,463,b,355,11,16,mx=3)
     note('还有一种情况~外部现结或分次收款按订单收款，不等月结出账。供应商已按单随结的确认单，也不要重复纳入账期对账。',ac);foot(ac)
 # CSS coordinates are measured from each captured viewport. Clip the partial row at the edge of a scroll area.
-crops={'teamhand':(86,341),'bill':(0,325),'billlines':(0,334),'billview':(0,298),'issueentry':(0,344),'delivery':(0,304),'supplyreview':(0,345),'settledetail':(0,303),'stocknew':(0,333),'bspdetail':(0,321),'claimseat':(0,304),'short':(81,330),'platformitems':(54,322),'change':(0,402),'pay':(0,397),'banktwo':(0,309),'daily':(0,260),'supplierfile':(0,298),'invoice':(0,290)}
-extra={'team':[(1035,194,44,26)],'confirm':[(466,151,170,64)],'delivery':[(39,104,110,25)],'supplyreview':[(41,204,412,51)],'external':[],'prices':[(378,214,336,62)],'bspnew':[(32,79,892,54)],'return':[(31,292,235,33)],'internal':[],'platformitems':[(633,123,92,38)]}
+crops={'teamhand':(86,341),'team':(0,312),'second':(22,319),'advance':(0,320),'precheck':(21,294),'claim':(0,287),'stock':(0,305),'collect':(0,330),'issueform':(0,323),'terms':(0,320),'bill':(0,325),'billlines':(12,323),'billview':(0,298),'issueentry':(0,344),'delivery':(0,304),'supplyreview':(0,345),'settledetail':(0,303),'stocknew':(0,333),'bspdetail':(0,321),'claimseat':(0,304),'short':(0,293),'platformitems':(54,322),'change':(0,402),'pay':(0,397),'banktwo':(0,322),'daily':(0,262),'supplierfile':(0,339),'invoice':(0,290)}
+extra={'team':[(1035,194,44,26)],'confirm':[(466,151,170,64)],'delivery':[(37,106,119,34)],'supplyreview':[(39,186,416,69)],'external':[],'prices':[(378,214,336,62)],'bspnew':[(32,79,892,54)],'return':[(31,292,235,33)],'internal':[],'platformitems':[(631,108,117,55)]}
 def shot(key):
     cfg=json.loads(Path(key+'.json').read_text(encoding='utf8'))
-    w=cfg['w'];h=cfg['h'];top,bot=crops.get(key,(0,h))
+    w=cfg['w'];h=293.33 if key=='short' else cfg['h'];top,bot=crops.get(key,(0,h))
     scale=min((W-76)/w,226/(bot-top))
     ww=w*scale;hh=(bot-top)*scale;xx=(W-ww)/2;yy=136+(226-hh)/2
     box(xx-1,yy-1,ww+2,hh+2,white,2,light,.8)
@@ -192,7 +198,7 @@ def shot(key):
     c.drawImage(key+'.png',xx,H-yy-(h-top)*scale,ww,h*scale,mask='auto')
     marks=[z[:4] for z in cfg['targets'] if z[2]<w*.53 and z[4] not in ['退票','改签','新增散客票','新增团队票','退回','平台计算期末','本次结果','部分已付','已分配实收','票前应到','待接收','本团采购','供票详情','票价与结算','待出账','HFZD09-T01','对账状态']]
     if key in ['teamnew','daily','prices','claimseat','precheck','choose','billlines','internal','platformitems','banktwo','invoicepool','return','team','confirm','settledetail']:marks=[]
-    bespoke={'advance':[(694,259,139,64)],'platformcash':[(495,254,138,66)],'teamnew':[(40,226,108,37),(395,226,145,37),(750,226,125,37)],'choose':[(912,65,160,80)],'claimseat':[(430,16,52,46),(985,94,89,36)],'precheck':[(378,218,140,66),(735,218,152,66)],'daily':[(446,182,390,48)],'billlines':[(162,119,119,53),(407,153,131,31)],'internal':[(1013,147,56,28)],'invoicepool':[(763,125,136,44)],'banktwo':[(95,146,118,129)],'settledetail':[(23,245,350,48)],'bspdetail':[(17,243,112,24)],'stocknew':[(28,93,96,28)],'issueform':[(31,291,110,24)],'alloc':[(91,164,59,39)]}
+    bespoke={'second':[(740,268,99,32)],'issueentry':[(879,155,162,41),(21,304,130,32)],'advance':[(694,259,136,55)],'platformcash':[(495,254,138,66)],'teamnew':[(40,226,108,37),(395,226,145,37),(750,226,125,37)],'choose':[(912,65,160,80)],'claimseat':[(430,16,52,46),(985,94,89,36)],'precheck':[(378,218,140,66),(735,218,152,66)],'daily':[(446,189,396,65)],'billlines':[(161,120,156,50),(403,157,132,27)],'internal':[(1013,147,56,28)],'invoicepool':[(763,125,136,44)],'banktwo':[(89,146,122,57),(89,239,122,56)],'settledetail':[(23,245,350,48)],'bspdetail':[(17,243,112,24)],'stocknew':[(28,93,96,28)],'short':[(730,244,61,24),(987,148,88,32)],'issueform':[(472,98,162,60),(787,98,176,60)],'alloc':[(91,164,59,39)]}
     for x,y,a,b in bespoke.get(key,marks)+extra.get(key,[]):
         if y+b>bot+1 or y<top:continue
         box(xx+x*scale-1.6,yy+(y-top)*scale-1.2,a*scale+3.2,b*scale+2.4,'',2.5,orange,1.08)
@@ -217,6 +223,48 @@ def task(n,r):
         if i<2:line(x+cw+7,391,x+cw+7,493,light)
     note(nt,ac);foot(ac)
 assert len(data)==51,len(data)
-cover();flow();index()
-for n,r in enumerate(data,4):task(n,r)
+def intro():
+    start(4,'第一次使用，怎样找到要办的单据')
+    band('使用指南    /    界面导览','航服    /    结算与对账    /    客户对账',blue)
+    tx(36,75,'第一次使用，怎样找到要办的单据',21.5,navy,'B')
+    tx(36,99,'以客户对账为例。每页右上角写着菜单路径，依次点开即可。正文中的「  」表示页面上的栏目或操作。',11.5,ink)
+    w=W-73;s=w/1366;hh=s*585;x=36.5;y=115
+    box(x-1,y-1,w+2,hh+2,white,2,light)
+    c.drawImage('overview.png',x,H-y-hh,w,hh)
+    for no,a,b,d,e in [('1',3,347,87,38),('1',101,177,133,33),('2',272,123,893,38),('3',1256,290,49,41)]:
+        box(x+a*s,y+b*s,d*s,e*s,'',2.4,orange,1.18)
+    for i,(t,b) in enumerate([('选中心和菜单','左侧选「航服」，展开「结算与对账」再点「客户对账」。财务收付从「财务」的「航服财务」进入。'),('先查，再缩小范围','输入客户、合同或单号，选账期、币种后点「搜索」。再按进度筛选。找不到时点「重置」查全部。'),('在原单继续处理','点行尾「核对」或「详情」。关联订单号会在系统内打开标签，查完切回原标签。右侧窗口办完后关闭即可。')]):
+        xx=36+i*261.7
+        tx(xx,470,'0'+str(i+1),12.7,blue,'D');tx(xx+24,470,t,12.3,navy,'B')
+        para(xx,491,b,236,11.1,15.4,mx=4)
+    foot()
+def appendix():
+    start(total,'交接时遇到问题，先查哪张单')
+    band('使用指南    /    常见问题速查','点击最右侧页码，返回具体办理步骤',blue)
+    tx(36,75,'交接时遇到问题，先查哪张单',21.5,navy,'B')
+    tx(36,100,'先记下原单编号、公司、币种和发生日期。找同事核实时，说明当前状态、缺少的记录和已有依据。',11.5,muted)
+    xs=[36,248,593,733]
+    box(36,119,W-72,31,navy,4)
+    for j,t in enumerate(['遇到的情况','优先核对','找谁处理','页码']):tx(xs[j]+9,139,t,11.3,white,'B')
+    rows=[
+    ('销售说名单已交，票务没找到','按团号查来源销售单，核对名单版本、计调是否已确认、票务是否已接收。','计调、票务','teamhand'),
+    ('机位已买，本团却不能用','核采购入库状态、日期、部门分配及本团认领量。只有采购记录还不能确定已分给本团。','机位调度、计调','claimseat'),
+    ('客户已付款，订单仍显示未收','用付款人和银行流水查到账记录，再核是否已认到该客户并分配给正确的订单。','收款会计','claim'),
+    ('团队人数相符，还有未出票提示','查每位旅客的去程、回程和联程，只核未齐人段。不要重复出已经有票号的航段。','出票员','short'),
+    ('上月已结，本月又收到退票回执','查退改结果是否生效。对照上次已结金额和本次增减，沿原业务查二次结算。','结算经办','second'),
+    ('客户说账单少了一张票','核是否为外部月结、已有有效结算，再查收款公司、合同版本、币种和实际账期。','客户对账经办','bill'),
+    ('内部供票两边数字对不上','用内部通行号核双方结算版本和接收回执。查明待接收、退回或部分接收的原因。','航服与履约经办','intmatch'),
+    ('票代说已确认，还要再对一次吗','查供应商确认单约定。已认可按单随结的避免重复，按期结账的再核供应商账单。','采购对账经办','supplyreview'),
+    ('凭证资料已备好，能否算已记账','核准备记录和原单。正式凭证及入账结果由财务系统确认，不能据准备状态判断。','核算会计','vouchers')]
+    for i,(a,b,d,p) in enumerate(rows):
+        y=150+i*43.4
+        if i%2==0:box(36,y,W-72,43.4,hint)
+        para(45,y+25,a,197,10.7,14,navy,'B',1);para(257,y+17,b,325,10.6,14.5,ink,'M',2)
+        tx(602,y+25,d,10.5,ink);tx(747,y+26,str(num[p]).zfill(2),11.4,blue,'D');tip(774,y+22)
+        jump(p,735,y,64,43.3)
+    foot()
+
+cover();flow();index();intro()
+for n,r in enumerate(data,5):task(n,r)
+appendix()
 c.save();print(dst,dst.stat().st_size);print(num)

@@ -1651,7 +1651,7 @@
         if(!group.options.length)E.groups.forEach(x=>group.add(new Option(x,x)));
         if(sourceChanged)group.value=({'大客户渠道':'集团客户','途牛（手工单）':'同业客户','异业合作':'渠道合作商','企业客户':'会奖客户'})[source]||'个人会员';
         const org=document.getElementById('buyerOrg');org.replaceChildren();
-        for(const row of E.all().filter(x=>x.group===group.value&&x.status==='合作中')){
+        for(const row of E.all().filter(x=>x.group===group.value&&E.active(x))){
           const option=new Option(row.name+' / '+row.company,row.name);option.dataset.company=row.company;org.add(option);
         }
         customerOrgField.hidden=group.value==='个人会员';partnerNoField.hidden=source!=='途牛（手工单）';
@@ -1663,6 +1663,7 @@
         const cut=currentProduct.type==='cruise'?charterCut.value:'';
         if(cut&&new Set(saleCompositionRows.map(x=>x.spec)).size>1)throw Error('包船按同一舱型计价，请分别核价');
         const spec=saleCompositionRows[0]?.spec,st=cut&&spec?cruiseSupply.cabin(cruiseContext(),spec):null;
+        if(cut&&!st)throw Error('请先选择本航次可售舱型');
         const people=+salesPeopleCountSnapshot()||1,children=Number(countValue('child')||0);
         return {retail:raw,group,org:buyerOrg.value,company:buyerOrg.selectedOptions[0]?.dataset.company,channel,
           phone:contactPhone.value.trim(),contact:contactName.value.trim(),productName:currentProduct.name,policyKey:pageParams.get('product')||currentProduct.name,
@@ -1682,10 +1683,12 @@
         if(!document.getElementById('buyerGroup')?.value)return;
         charterField.hidden=currentProduct.type!=='cruise';
         memberSales.hidden=!usesCustomerPrice()||!['个人会员','集团客户'].includes(buyerGroup.value);
-        const next=[contactPhone.value,contactName.value,buyerGroup.value,buyerOrg.selectedIndex,channelSource.value,currentProduct.name,selectedStock()?.[1]].join('/');
+        const next=[contactPhone.value,contactName.value,buyerGroup.value,buyerOrg.selectedIndex,channelSource.value,currentProduct.name,selectedStock()?.[1],retailTotal(),salesPeopleCountSnapshot(),countValue('child'),!!memberSales.querySelector('[data-sale-new]:checked')].join('/');
         if(next!==walletKey){
-          walletKey=next;memberSales.innerHTML='';
-          if(!memberSales.hidden)memberSales.innerHTML=SalesMemberCheckout.controls(CaesarCenters.load(),{phone:contactPhone.value.trim(),group:buyerGroup.value,productName:currentProduct.name});
+          const sameBuyer=walletKey?.split('/').slice(0,4).join('/')===next.split('/').slice(0,4).join('/');
+          walletKey=next;
+          if(!sameBuyer||memberSales.hidden)memberSales.innerHTML='';
+          if(!memberSales.hidden)try{memberSales.innerHTML=SalesMemberCheckout.controls(CaesarCenters.load(),saleInput());}catch(e){memberSales.textContent=e.message;}
         }
         const result=pricePreview();
         priceDecision.textContent=usesCustomerPrice()?(result?SalesMemberCheckout.summary(result):quoteProblem):'';
@@ -2864,7 +2867,16 @@
         const isDraft = processingMode() === 'draft';
         const isPending = processingMode() === 'pending';
         const orderNo = (isDraft ? 'DRAFT-' : '') + generatedOrderNo();
-        let membership;try{if(!isDraft&&usesCustomerPrice())membership=SalesMemberCheckout.prepare(saleInput(),orderNo);}catch(e){window.alert(e.message);return;}
+        let membership;
+        try{
+          if(!isDraft&&usesCustomerPrice()){
+            const current=pricePreview()?.o;
+            membership=SalesMemberCheckout.prepare(saleInput(),orderNo);
+            if(!current||current.payable!==membership.o.payable||current.settlement!==membership.o.settlement||current.charterRequest!==membership.o.charterRequest){
+              quoteKey='';renderFee();window.alert('本单报价已更新，请核对售价与结算价后重新提交。');return;
+            }
+          }
+        }catch(e){window.alert(e.message);return;}
         cruiseReservationBefore=currentProduct.type==='cruise'?channelQuotaSnapshot():null;
         cruiseBookingResult=null;
         if(currentProduct.type==='cruise'&&!isDraft){

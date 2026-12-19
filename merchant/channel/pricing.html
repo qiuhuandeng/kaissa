@@ -8,6 +8,15 @@
 #pricing output{font-weight:600;color:var(--primary,#245bd5);font-size:16px}
 #pricing .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin-bottom:16px}
 #pricing label{font-size:13px}#pricing .form-control{margin-top:5px;width:100%}
+#pricing #stockChoice{display:inline-block;width:auto;max-width:290px}
+#charterPanel p{font-size:13px;line-height:1.8;margin:10px 0}
+#charterPanel summary{cursor:pointer;font-size:13px;color:var(--primary,#245bd5);padding:12px 0}
+#charterPanel .charter-drop{color:#b44908;font-weight:600;background:#fff7ed}
+#charterPanel #riskNote{color:#904605}
+#charterPanel #stockTitle{font-size:15px;font-weight:600}
+#charterPanel #charterActions{margin-top:14px}
+#charterPanel #charterPreview{padding:16px;background:#f7faff;border-radius:6px}
+#pricing [hidden]{display:none!important}
 </style></head><body><script src="../../shared/nav-merchant.js"></script>
 <main id="pricing" class="cx-page">
 <section class="cx-panel"><div class="quote-line"><h2 class="cx-section-title">零售价适用渠道</h2><button class="btn btn-primary" id="keep">保存报价</button></div>
@@ -17,38 +26,105 @@
 <p class="cx-note">比例按零售价计算，固定金额按本单整笔结算。指定范围优先于通用报价。途牛等未对接的平台使用同业渠道。销售开单保留对客售价，单独记录同业结算价。</p></section>
 <section class="cx-panel"><div class="quote-line"><h2 class="cx-section-title">指定组织专属价</h2><a class="btn btn-secondary" href="../customer/enterprise-list.html?group=集团客户">添加大客户</a></div>
 <div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>签约企业</th><th>组织关系</th><th>名单人数</th><th>员工价 / 零售价</th><th>操作</th></tr></thead><tbody id="orgBody"></tbody></table></div></section>
-<section class="cx-panel"><h2 class="cx-section-title">邮轮包船梯度价</h2><p class="cx-note">按本单同舱型间数整批试算，50 至 100 间同档。计量方式及退舱规则待确认。</p>
-<div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>起订间数（含）</th><th>硬切（元 / 间）</th><th>软切（元 / 间）</th></tr></thead><tbody id="cabinBody"></tbody></table></div></section>
+<section class="cx-panel" id="charterPanel">
+ <div class="quote-line">
+  <h2 class="cx-section-title">邮轮包船梯度价</h2>
+  <a class="btn btn-secondary" id="returnStock" hidden>返回舱型结算价</a>
+  <label id="lookup">查看航次与舱型　<select class="form-control" id="stockChoice"></select></label>
+ </div>
+ <div id="charterContext" hidden>
+  <p id="stockTitle"></p><p id="currentRule"></p><p id="application" role="status"></p>
+  <div class="form-grid" id="periodFields">
+   <label>报价生效日期<input class="form-control" type="date" id="validStart"></label>
+   <label>截止日期（含，留空长期有效）<input class="form-control" type="date" id="validEnd"></label>
+   <label>调价原因<input class="form-control" id="changeReason" value="调整本航次包船梯度价"></label>
+  </div>
+ </div>
+ <div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>起订间数（含）</th><th>硬切（元 / 间）</th><th>软切（元 / 间）</th><th>适用间数</th></tr></thead><tbody id="cabinBody"></tbody></table></div>
+ <details id="reviewPricing">
+  <summary>跨档金额核对</summary>
+  <p>同一订单、同一舱型。当前按整批同价试算，分段金额仅供业务核对，均未计算渠道折扣。</p>
+  <div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>切位方式</th><th>舱房数</th><th>命中单价</th><th>整批金额</th><th>比少订一间</th><th>分段金额</th><th>整批减分段</th></tr></thead><tbody id="comparison"></tbody></table></div>
+  <p id="riskNote"></p>
+ </details>
+ <div id="charterActions" hidden><button class="btn btn-primary" id="reviewButton">预览调价</button>
+  <div id="charterPreview" hidden><h3 class="cx-section-title">本次调价</h3><p id="beforePrice"></p><p id="afterPrice"></p>
+   <button class="btn btn-primary" id="submitCharter">提交审批</button>
+  </div>
+ </div>
+</section>
 <section class="cx-panel"><h2 class="cx-section-title">报价试算</h2>
+<datalist id="trialProducts"></datalist><datalist id="trialDates"></datalist>
 <div class="form-grid"><label>客户群体<select class="form-control" id="customer"></select></label><label>销售渠道<select class="form-control" id="saleChannel"></select></label><label>零售价（元）<input class="form-control" type="number" value="10000" id="basePrice"></label>
-<label>试算产品<input class="form-control" id="trialProduct" value="三亚亲子5日游"></label><label>团期编号<input class="form-control" id="trialSchedule"></label><label>出发日期<input class="form-control" id="trialDate" type="date" value="2026-11-18"></label><label>计价方式<select id="plan" class="form-control"><option>普通产品</option><option>包船硬切</option><option>包船软切</option></select></label><label id="roomField">舱房数（间）<input type="number" min="1" id="qty" class="form-control" value="50"></label>
+<label>试算产品<input class="form-control" id="trialProduct" list="trialProducts" value="三亚亲子5日游"></label><label>团期编号<input class="form-control" id="trialSchedule" list="trialDates"></label><label>出发日期<input class="form-control" id="trialDate" type="date" value="2026-11-18"></label><label>计价方式<select id="plan" class="form-control"><option>普通产品</option><option>包船硬切</option><option>包船软切</option></select></label><label id="roomField">舱房数（间）<input type="number" min="1" id="qty" class="form-control" value="50"></label>
 <label id="trialOrg">合作单位<select class="form-control" id="org"></select></label><label class="group-field">员工姓名<input id="staffName" value="张建国" class="form-control"></label><label class="group-field">员工手机<input id="mobile" value="13800138001" class="form-control"></label></div>
-<output id="result"></output></section>
+<p id="priceAccess" class="cx-note"></p><output id="result"></output></section>
+<section class="cx-panel" id="quoteChanges"><h2 class="cx-section-title">渠道调价记录</h2><div id="quoteRecords"></div></section>
 </main>
+<script src="../../shared/cruise-resource-catalog.js"></script>
+<script src="../../shared/cruise-purchase-model.js"></script>
+<script src="../../shared/cruise-inventory-model.js"></script>
+<script src="../../shared/member-marketing-model.js"></script>
 <script src="../../shared/customer-policy.js"></script>
 <script>
 (()=>{
  const params=new URLSearchParams(location.search),stock=params.get('stock'),edit=params.get('mode')==='edit',E=CustomerPolicy,r=E.prices(stock),opts=(a,v)=>a.map(x=>'<option '+(x===v?'selected':'')+'>'+E.esc(x)+'</option>').join(''),num=v=>'<input type="number" min="0" class="form-control" value="'+Number(v)+'">';
- const groups=E.all().filter(e=>e.status==='合作中'&&e.group==='集团客户');
+ const groups=E.all().filter(e=>E.active(e)&&e.group==='集团客户');
+ const catalog=CaesarCenters.load(),published=catalog.productPolicies||{};
+ const names=new Set([...catalog.products.map(p=>p.name),...Object.keys(published)]);
+ trialProducts.innerHTML=opts([...names]);
+ function loadDates(list,name){
+  const products=new Set(catalog.products.filter(p=>p.name===name).map(p=>p.id));
+  list.innerHTML=catalog.schedules.filter(t=>!t.extra&&products.has(t.product)).map(t=>'<option value="'+E.esc(t.id)+'">'+E.esc(t.depart)+' · '+E.esc(t.sale)+'</option>').join('');
+ }
+ function historyList(){
+  quoteChanges.hidden=!!stock;
+  const rows=(E.prices().history||[]).flatMap(r=>r.changes.map(x=>'<tr><td>'+E.esc(r.date)+' · 第 '+r.version+' 次</td><td>'+E.esc(x.scope)+'</td><td>'+E.esc(x.before)+'</td><td>'+E.esc(x.after)+'</td></tr>'));
+  quoteRecords.innerHTML=rows.length?'<div class="table-wrap"><table class="cx-table"><thead><tr><th>调整日期</th><th>适用范围</th><th>调整前</th><th>调整后</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p class="cx-note">暂无渠道调价记录</p>';
+ }
+ historyList();
+ function applyPolicy(rules){
+  if(stock){priceAccess.textContent='当前航次按已选舱型与出发日期核价';return;}
+  const name=trialProduct.value.trim(),sid=trialSchedule.value.trim(),t=catalog.schedules.find(x=>x.id===sid),policy=published[name];
+  if(policy)rules.retail=policy.retail;
+  const status=rules.retail.includes(saleChannel.value)?'该渠道可用统一零售价':'该渠道未开放零售价，需匹配专属报价';
+  priceAccess.textContent=[policy?'采用产品已发布渠道':'采用通用渠道',status,t?t.depart+' · '+t.sale:sid?'未收录该团期，仅作试算':'未指定团期'].join(' · ');
+  if(t&&(!catalog.products.some(p=>p.id===t.product&&p.name===name)||t.depart!==trialDate.value))throw Error('团期与试算产品或出发日期不一致');
+ }
+ trialProduct.onchange=()=>{if(!stock){trialSchedule.value='';loadDates(trialDates,trialProduct.value.trim());calc();}};
+ trialSchedule.onchange=()=>{const t=catalog.schedules.find(x=>x.id===trialSchedule.value.trim());if(t&&!stock)trialDate.value=t.depart;calc();};
+ loadDates(trialDates,trialProduct.value);
  retail.innerHTML=E.channels.map(x=>'<label><input type="checkbox" value="'+x+'" '+(r.retail.includes(x)?'checked':'')+'> '+x+'</label>').join('');
+ let listNumber=0;
  function add(k='会奖客户/呼叫中心',rates=[100,100],scope={}){
   const [g,c]=k.split('/'),row=priceBody.insertRow();
   row.innerHTML='<td><select class="form-control">'+opts(E.groups,g)+'</select></td><td><select class="form-control">'+opts(E.channels,c)+'</select></td><td>'+num(rates[0])+'</td><td><select class="form-control">'+opts(['零售价比例','固定金额'],rates[2])+'</select></td><td>'+num(rates[1])+'</td><td><button class="cx-link">移除</button></td>';
   const cell=row.insertCell(row.cells.length-1);
   const field=(key,title,type='text')=>'<label>'+title+'<input class="form-control" type="'+type+'" value="'+E.esc(scope[key]||'')+'"></label>';
   cell.innerHTML='<details><summary class="cx-link">'+(scope.key?'指定范围':'通用')+'</summary>'+field('product','产品名称')+field('schedule','团期编号')+'<label>指定组织<select class="form-control">'+opts(['全部组织',...E.all().filter(x=>x.status==='合作中').map(x=>x.name+'｜'+x.company)],scope.org)+'</select></label>'+field('from','出发起日','date')+field('to','出发止日','date')+'</details>';
+  const [productField,dateField]=cell.querySelectorAll('input'),list=document.createElement('datalist');
+  list.id='scopeDates'+(++listNumber);cell.append(list);productField.setAttribute('list','trialProducts');dateField.setAttribute('list',list.id);
+  productField.onchange=()=>loadDates(list,productField.value.trim());loadDates(list,scope.product);
   cell.onchange=()=>cell.querySelector('summary').textContent=[...cell.querySelectorAll('input,select')].some(e=>e.value&&e.value!=='全部组织')?'指定范围':'通用';
   row.querySelector('button').onclick=()=>{row.remove();calc()};
  }
  Object.entries(r.rates).forEach(x=>add(...x));(r.exceptions||[]).forEach(x=>add(x.key,x.values,x));addPrice.onclick=()=>add();
  orgBody.innerHTML=groups.map(x=>'<tr><td>'+E.esc(x.name)+'</td><td>'+E.esc(x.relation)+'</td><td>'+x.employees.length+'</td><td>'+Number(x.rate)+'%</td><td><a class="cx-link" href="../customer/enterprise-detail.html?customer='+encodeURIComponent(x.name)+'&company='+encodeURIComponent(x.company)+'#employees">维护名单</a></td></tr>').join('');
- cabinBody.innerHTML=r.cabins.map(row=>'<tr>'+row.map(n=>'<td>'+num(n)+'</td>').join('')+'</tr>').join('');
+ function renderCabins(cabins){
+  cabinBody.innerHTML=cabins.map(row=>'<tr>'+row.map(n=>'<td>'+num(n)+'</td>').join('')+'<td></td></tr>').join('');
+  cabinBody.querySelectorAll('tr').forEach((row,i)=>row.querySelectorAll('input').forEach((el,j)=>{
+    el.setAttribute('aria-label','第'+(i+1)+'档'+['起订间数','硬切单价','软切单价'][j]);el.step=j?'0.01':'1';
+  }));
+ }
+ renderCabins(r.cabins);
  customer.innerHTML=opts(E.groups,'同业客户');saleChannel.innerHTML=opts(E.channels,'同业渠道');org.innerHTML=opts(E.all().filter(e=>e.status==='合作中').sort((a,b)=>(b.group==='集团客户')-(a.group==='集团客户')).map(e=>e.name+'｜'+e.company));
  function collect(){
  const vals=row=>[...row.querySelectorAll('select,input')].map(x=>x.value);
  const rates={},exceptions=[];
  for(const row of priceBody.rows){
   const [g,c,a,mode,b,product,schedule,unit,from,to]=vals(row).map(x=>x.trim()),key=g+'/'+c,org=unit==='全部组织'?'':unit;
+  const linked=catalog.schedules.find(t=>t.id===schedule);
+  if(linked&&product&&!catalog.products.some(p=>p.id===linked.product&&p.name===product))throw Error('指定团期与报价产品不符');
   if(!(a>0&&b>0)||from&&to&&from>to)throw Error('请核对报价和出发日期');
   const values=[+a,+b,mode];
   if(product||schedule||org||from||to){
@@ -58,21 +134,117 @@
   }else{if(rates[key])throw Error(key+' 通用报价重复');rates[key]=values;}
  }
  const cabins=[...cabinBody.rows].map(row=>vals(row).map(Number));
- if(cabins[0][0]!==1||cabins.some((row,i)=>row.some(x=>x<=0)||!Number.isInteger(row[0])||i&&row[0]<=cabins[i-1][0]))throw Error('起订间数从 1 开始逐档递增，价格须大于 0');
+ if(cabins[0][0]!==1||cabins.some((row,i)=>row.some(x=>!Number.isFinite(x)||x<=0||Math.round(x*100)/100!==x)||!Number.isSafeInteger(row[0])||i&&row[0]<=cabins[i-1][0]))throw Error('起订间数从 1 开始逐档递增，价格须大于 0');
  return {rates,exceptions,cabins,retail:[...retail.querySelectorAll(':checked')].map(x=>x.value)};
+ }
+ const M=CaesarCruiseInventory,inventory=M.read(),shipCatalog=CaesarCruiseResources;
+ const today=M.charterDay,item=inventory.stocks.find(x=>x.id===stock);
+ const sail=inventory.voyages.find(v=>v.id===item?.voyage);
+ const label=st=>{
+   const v=inventory.voyages.find(x=>x.id===st.voyage);
+   const ship=shipCatalog.ships.find(x=>x.id===v.ship);
+   const code=ship?.cabins?.find(x=>x.code===st.code);
+   return [ship?.name||v.ship,v.date,code?.name||st.code].filter(Boolean).join(' · ');
+ };
+ const format=n=>'¥'+M.money(n),difference=n=>n===0?'—':(n<0?'−':'+')+format(Math.abs(n));
+ function renderReview(cabins){
+   const points=new Set(cabins.slice(1).flatMap(row=>[row[0]-1,row[0]]));
+   if(plan.selectedIndex&&Number.isSafeInteger(+qty.value)&&qty.value>0)points.add(+qty.value);
+   const volumes=[...points].sort((a,b)=>a-b);
+   const drops=[];
+   comparison.innerHTML=['硬切','软切'].flatMap(cut=>volumes.map(n=>{
+     const cost=E.charterAmounts(cabins,n,cut),prev=n>1?E.charterAmounts(cabins,n-1,cut).total:0;
+     if(cost.error)throw Error(cost.error);
+     const delta=+(cost.total-prev).toFixed(2);
+     if(delta<0)drops.push(cut+' '+n+' 间比 '+(n-1)+' 间少 '+format(-delta));
+     return '<tr data-cut="'+cut+'" data-rooms="'+n+'"><td>'+cut+'</td><td>'+n+' 间</td><td>'+format(cost.unit)+'</td><td>'+format(cost.total)+'</td><td class="'+(delta<0?'charter-drop':'')+'">'+(n>1?difference(delta):'—')+'</td><td>'+format(cost.segmented)+'</td><td>'+difference(cost.difference)+'</td></tr>';
+   })).join('');
+   riskNote.textContent=drops.length?drops.join('。')+'。请核对跨档后的整批降价。':'当前起订间数下，跨档后整批总价未降低。';
+   [...cabinBody.rows].forEach((row,i)=>{row.cells[3].textContent=E.charterAmounts(cabins,cabins[i][0],'硬切').range});
+ }
+ const ruleLink=req=>' <a class="cx-link" href="../cruise/inventory.html?id='+encodeURIComponent(req.id)+'">调价单 '+E.esc(req.id)+'</a>';
+ const approvalLink=req=>' <a class="cx-link" href="../approval/approvals.html?view=todo&amp;approvalNo='+encodeURIComponent(req.approvalNo)+'">查看审批</a>';
+ function displayRequest(req){
+   const pending=req?.status==='待审批';
+   application.innerHTML=req?E.esc(req.status)+' '+ruleLink(req)+(pending?approvalLink(req):''):'';
+   if(req?.status==='已退回')application.append('　'+(req.history.at(-1)?.text||''));
+   if(pending||!edit||!['预售','在售','截止'].includes(sail.status)){
+    periodFields.hidden=charterActions.hidden=true;
+    cabinBody.querySelectorAll('input').forEach(el=>el.disabled=true);
+   }
+ }
+ function originalRule(){
+   const prev=M.charterRate(stock,validStart.value,inventory);
+   const current=E.prices(stock,validStart.value);
+   return {previousRequest:prev?.request||'',fallback:{cabins:current.cabins},description:M.charterText(prev||{cabins:current.cabins})};
+ }
+ function setupCharter(){
+  lookup.hidden=!!stock||edit;
+  if(!stock){
+    stockChoice.replaceChildren(new Option('通用梯度价',''),...inventory.stocks.map(st=>new Option(label(st),st.id)));
+    stockChoice.onchange=()=>{if(stockChoice.value)location.href='?mode=view&stock='+encodeURIComponent(stockChoice.value)};
+    return;
+  }
+  [...pricing.querySelectorAll('section')].slice(0,3).forEach(el=>el.hidden=true);
+  returnStock.hidden=false;
+  returnStock.href='../cruise/inventory.html?action=settlement&id='+encodeURIComponent(stock);
+  if(!item||!sail){
+    charterPanel.insertAdjacentHTML('afterbegin','<p>找不到本航次的舱型，请返回库存管理核对。</p>');
+    for(const child of pricing.querySelectorAll('section:last-of-type,#charterPanel > :not(.quote-line):not(p)'))child.hidden=true;
+    keep.disabled=true;return;
+  }
+  const requests=inventory.priceRequests.filter(r=>r.rows.some(l=>l.charter&&l.stock===stock)),last=requests[0];
+  const retry=requests.find(r=>r.status==='已退回'&&r.id===params.get('retry'));
+  const prior=retry?.rows[0].after;
+  if(prior)renderCabins(prior.cabins);
+  stockTitle.textContent=label(item)+'　'+sail.id+'　'+M.stateLabel(sail.status);
+  currentRule.textContent='演示报价日 '+today+'　'+(r.charterRequest||'')+'　'+M.charterText(M.charterRate(stock,today,inventory)||{cabins:r.cabins});
+  charterContext.hidden=false;reviewPricing.open=true;
+  validStart.max=sail.date;validStart.value=prior?.start||today;validEnd.value=prior?.end||'';
+  if(retry)changeReason.value=retry.reason;
+  trialProduct.value=M.products.find(p=>sail.products.includes(p.id))?.name||'邮轮包船';
+  trialSchedule.value=sail.id;trialDate.value=sail.date;
+  plan.selectedIndex=1;
+  if(!edit&&last?.status!=='待审批'&&['预售','在售','截止'].includes(sail.status)){
+    charterPanel.querySelector('.quote-line').append(keep);keep.textContent='调整本舱型价格';
+  }
+  charterActions.hidden=!edit;displayRequest(last);
+  let checked;
+  reviewButton.onclick=()=>{
+    try{
+      const cabins=collect().cabins,start=validStart.value,end=validEnd.value,reason=changeReason.value.trim();
+      if(!start||end&&end<start)throw Error('请核对价格有效期');
+      if(start>sail.date)throw Error('报价生效日期不能晚于开航日');
+      if(!reason)throw Error('请填写调价原因');
+      const prev=originalRule();
+      checked={...prev,cabins,start,end,reason};
+      beforePrice.textContent='调整前　'+prev.description;
+      afterPrice.textContent='拟调整　'+M.charterText(checked);
+      charterPreview.hidden=false;reviewButton.hidden=true;
+    }catch(e){caesarUI.toast(e.message)}
+  };
+  charterPanel.addEventListener('input',()=>{checked=null;charterPreview.hidden=true;reviewButton.hidden=false});
+  submitCharter.onclick=()=>{
+    try{
+      if(!checked)return;
+      const req=M.submitCharterPrice(stock,checked);checked=null;
+      renderCabins(r.cabins);displayRequest(req);calc();
+      caesarUI.toast('包船调价已提交，审批生效前沿用原价');
+      application.scrollIntoView({block:'center'});
+    }catch(e){caesarUI.toast(e.message)}
+  };
  }
  function calc(){
  trialOrg.hidden=customer.value==='个人会员';roomField.hidden=plan.selectedIndex===0;document.querySelectorAll('.group-field').forEach(x=>x.hidden=customer.value!=='集团客户');
- try{const q=E.quote({group:customer.value,channel:saleChannel.value,org:org.value.split('｜')[0],company:org.value.split('｜')[1],productName:trialProduct.value.trim(),date:trialDate.value,schedule:trialSchedule.value.trim(),name:staffName.value,phone:mobile.value,base:+basePrice.value,rooms:plan.selectedIndex?+qty.value:0,cut:plan.selectedIndex===1?'硬切':'软切'},collect());
- result.textContent=q.error||(q.basis+'　'+(q.unit?'每间 ¥'+q.unit+'　':'')+'对客售价 ¥'+q.sale+'　'+(customer.value==='同业客户'?'同业':'')+'结算价 ¥'+q.cost);}catch(e){result.textContent=e.message}
+ try{const rules=collect();applyPolicy(rules);renderReview(rules.cabins);basePrice.closest('label').hidden=!!plan.selectedIndex;const q=E.quote({group:customer.value,channel:saleChannel.value,org:org.value.split('｜')[0],company:org.value.split('｜')[1],productName:trialProduct.value.trim(),date:trialDate.value,schedule:trialSchedule.value.trim(),name:staffName.value,phone:mobile.value,base:+basePrice.value,rooms:plan.selectedIndex?+qty.value:0,cut:plan.selectedIndex?(plan.selectedIndex===1?'硬切':'软切'):''},rules);
+ result.textContent=q.error||(q.basis+'　'+(q.unit?q.range+'档　每间 ¥'+q.unit+'　':'')+'对客售价 ¥'+q.sale+'　'+(customer.value==='同业客户'?'同业':'')+'结算价 ¥'+q.cost);}catch(e){comparison.innerHTML='';riskNote.textContent='';for(const row of cabinBody.rows)row.cells[3].textContent='—';result.textContent=e.message}
  }
- const syncOrg=()=>org.innerHTML=opts(E.all().filter(e=>e.status==='合作中'&&e.group===customer.value).map(e=>e.name+'｜'+e.company));
- syncOrg();pricing.oninput=calc;customer.onchange=()=>{syncOrg();saleChannel.value=({'集团客户':'大客户渠道','同业客户':'同业渠道'})[customer.value]||'门店零售';calc()};calc();
+ const syncOrg=()=>org.innerHTML=opts(E.all().filter(e=>E.active(e)&&e.group===customer.value).map(e=>e.name+'｜'+e.company));
+ setupCharter();syncOrg();pricing.oninput=calc;customer.onchange=()=>{syncOrg();saleChannel.value=({'集团客户':'大客户渠道','同业客户':'同业渠道'})[customer.value]||'门店零售';calc()};calc();
  if(!edit||stock){
-   [...pricing.querySelectorAll('section')].slice(0,stock&&edit?3:4).forEach(panel=>panel.querySelectorAll('input,select,button:not(#keep)').forEach(el=>{el.disabled=true;if(el.tagName==='BUTTON')el.hidden=true;}));
-   if(!edit){keep.textContent='维护报价';keep.onclick=()=>location.href='?mode=edit'+(stock?'&stock='+encodeURIComponent(stock):'');}
+   [...pricing.querySelectorAll('section')].slice(0,stock&&edit?3:4).forEach(panel=>panel.querySelectorAll('input,select:not(#stockChoice),button:not(#keep)').forEach(el=>{el.disabled=true;if(el.tagName==='BUTTON')el.hidden=true;}));
+   if(!edit){if(!stock)keep.textContent='维护报价';keep.onclick=()=>location.href='?mode=edit'+(stock?'&stock='+encodeURIComponent(stock):'');}
  }
- if(stock){cabinBody.closest('section').querySelector('h2').textContent+=' · '+stock;plan.selectedIndex=1;calc()}
- if(edit)keep.onclick=()=>{try{E.savePrices(collect(),stock);caesarUI.toast('渠道报价已保存')}catch(e){caesarUI.toast(e.message)}};
+ if(edit&&!stock)keep.onclick=()=>{try{E.savePrices(collect());historyList();calc();caesarUI.toast('渠道报价已保存')}catch(e){caesarUI.toast(e.message)}};
 })();
 </script></body></html>

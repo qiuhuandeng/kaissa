@@ -100,7 +100,7 @@
    }else out+=table(['采购编号','往返航班','认领','占用','已出','剩余','交名单 / 出票截止'],g.claims.map(({r,a})=>[href(r.id,'resource-procurement-inventory.html?kind=air&contractNo='+u(r.id)),line(r.out,r.back),a.qty,a.occupied,a.issued,I.ended(r)||r.status!=='执行中'?'不可用':a.qty-a.occupied,line(r.rosterDue||'—',r.issueDue)]),'本团未认领机位');
    const used=g.orders.filter(o=>o.seat||o.seatRequest||o.legs.some(l=>l.flight));
    if(used.length)out+=heading('订单用位')+table(['机票订单','机位 / 采购依据','航班 / 日期','乘客','订单状态'],used.map(o=>[
-     original(o),E(o.seat||o.seatRequest||'按原单采购'),o.legs.map(l=>line(l.flight||'—',l.date)).join(''),o.people.length,E(o.state)]));
+     original(o),E(o.seat||o.seatRequest||'按原单采购'),o.legs.map(l=>line(l.flight||'—',l.date)).join(''),o.people.length,E(M.orderStage(o))]));
    return out;
  }
  function sourceLog(s){
@@ -214,7 +214,7 @@
    let html=heading('机票订单')+table(['订单号','来源','人数','全程已出','未完航段','状态'],g.orders.map(o=>{
      const rows=g.roster.map(p=>p.legs.filter(y=>y.order===o.id&&!y.retired)).filter(r=>r.length);
      const count=rows.filter(r=>r.every(y=>y.issued)).length;
-     return [original(o),E(T.orderSources(o).join('、')||g.no),o.people.length,count,rows.flat().filter(y=>!y.issued).length,E(o.state)];
+     return [original(o),E(T.orderSources(o).join('、')||g.no),o.people.length,count,rows.flat().filter(y=>!y.issued).length,E(M.orderStage(o))];
    }),'暂无机票订单');
    if(g.changes.length)html+=heading('关联退改单')+table(['退改单','机票订单','类型','状态'],g.changes.map(x=>[href(x.id,'air-changes.html?id='+u(x.id)),original(g.orders.find(o=>o.id===x.orderId)||{id:x.orderId,archive:true}),E(x.type),E(x.state)]));
    const changed=g.roster.flatMap(x=>x.legs.filter(y=>y.old?.ticket&&y.old.ticket!==y.t.ticket).map(y=>[E(x.p.name),E(y.leg.flight),E(y.old.ticket),E(y.t.ticket||y.t.state)]));

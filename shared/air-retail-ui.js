@@ -18,7 +18,7 @@ window.createAirRetailViews=function({R,M,DV,field,section,facts,amount,line,esc
       field('经办人','operator',o.operator,'text',['孙丽','王芳','陈红'])+'</div>'+source(o,true));
   }
   function estimate(o){
-    const later=o.retailSource?'内部结算':o.clientTerms?.terms==='月结'||o.terms==='账期'?'月结':'';
+    const later=o.customerType==='内部'?'内部结算':o.clientTerms?.terms==='月结'||o.terms==='账期'?'月结':'';
     return '含服务费应收 '+amount(M.totals(o).sale,o.currency)+'　·　'+(later?later+'，出票前核对约定':'票前应到 '+amount(M.totals(o).sale,o.currency));
   }
   function paymentFacts(o,f){
@@ -27,62 +27,57 @@ window.createAirRetailViews=function({R,M,DV,field,section,facts,amount,line,esc
       ...(f.credit.terms==='月结'?[['可用额度',amount(f.credit.available,o.currency)],['授权到期',f.credit.credit.until||'待核']]:[]),
       ...(f.credit.exception?[['资金例外已批准',f.credit.exception.id]]:[])]);
   }
-  function review(o,expanded){
-    const f=payment(o),c=o.currency,t=M.totals(o);
-    const count=o.charterVersion?o.bookedSeats+' 席 · 已交 '+o.people.length+' 人':o.people.length+' 人';
-    const trip=o.legs.map(l=>l.date+' '+l.flight+' '+l.from+' → '+l.to).join('、');
-    const user=o.retailSource?.agent||o.personalName||o.contact||'';
-    const timing=o.issueBy?['最晚出票时间',time(o)]:o.charterSupply?.validUntil?['份额有效至',o.charterSupply.validUntil]:['出发日期',o.legs[0]?.date];
-    return '<div class="ar-acceptance">'+section('本次供票',facts([['结算客户',o.customer],['销售价',amount(t.sale==null?null:Number(o.sale),c)],
-      ['服务费',amount(Number(o.service||0),c)],['含服务费应收',amount(t.sale,c)],['供票供应商',o.supplier],
-      ...(o.charterVersion?[['包机项目',o.charterProject]]:[['预估采购成本',amount(t.cost,c)]]),
-      ['报价有效至',o.quoteUntil||'未记录'],timing])+
-      '<div class="ar-trip">'+esc(count+'　'+trip)+'</div>')+
-      section('收款条件',facts([['结算方式',f.credit.terms],['票前应到',f.later?'按约定后结':before(o,f)],
-        ['已分配实收',amount(f.paid,c)],f.later?['票前核对',f.credit.terms==='内部结算'?o.passNo||'通行号待核':'可用额度 '+amount(f.credit.available,c)]:['票前还差',amount(f.remaining,c)]]))+
-      section('委托确认','<div class="ao-grid">'+field('委托确认人','quoteContact',user,'text',null,'placeholder="按确认件核对"')+
-        field('确认依据','quoteProof',o.priceBasis,'text',null,'placeholder="客户回函、确认单号等"')+'</div>')+
-      '<details class="ar-review-more"><summary>查看订单资料</summary>'+expanded+'</details></div>';
+  function confirmation(o){
+    const internal=o.customerType==='内部';
+    const user=o.quoteContact??(o.retailSource?.agent||o.personalName||o.contact||'');
+    const supply=o.supplyProof??(o.bookingAirlineNo||o.bookingPnr||o.seat||'');
+    return section('成交确认','<div class="ao-grid ao-grid-3">'+
+      field(internal?'委托方确认人':'客户确认人','quoteContact',user,'text',null,'placeholder="按实际答复填写"')+
+      field(internal?'内部委托依据':'客户确认依据','quoteProof',o.quoteProof||'','text',null,'placeholder="同一份凭据可沿用报价依据"')+
+      field('供应确认依据','supplyProof',supply,'text',null,'placeholder="订座回执、供应商确认单号等"')+
+      '</div><p class="ao-muted">双方已确认航班、价格和收款条件后，点「确认订单」。还在等回复时，先保存报价。</p>');
   }
   function accepted(q){
     return facts([['确认时含服务费报价',amount(q.total,q.currency)],['确认日期',q.date],
-      ['委托确认人',q.acceptedBy||'未单独登记'],['客户接受依据',q.proof],...(q.operator?[['接单经办',q.operator]]:[])]);
+      ['委托确认人',q.acceptedBy||'未单独登记'],['客户接受依据',q.proof],['供应确认依据',q.supplyProof||'未记录'],...(q.operator?[['确认经办',q.operator]]:[])]);
   }
   function quote(o){
-    if(!R.retail(o))return o.supplyAcceptance?section('供票确认',accepted(o.supplyAcceptance)):'';
+    if(!R.retail(o)||o.charterVersion)return o.supplyAcceptance?section('供票确认',accepted(o.supplyAcceptance)):'';
     const b=business(),q=o.quoteAccepted,f=payment(o);
     const changes=b.changes.filter(c=>c.orderId===o.id&&c.repricing);
     const effect=window.AirBusiness.effect(b,o);
     const history=changes.map(c=>'<div class="ar-action"><button class="ao-link" type="button" data-ab="change" data-id="'+esc(c.id)+'">'+esc(c.id)+'</button>'+
       line(c.state+(c.effective?' · 已生效':' · 未生效'))+line('应收增减 '+amount(c.saleDelta,o.currency)+' / 成本增减 '+amount(c.costDelta,o.currency),true)+'</div>').join('');
-    const actions=(o.state==='待出票'&&o.supplierConfirmed&&!R.pendingChange(b,o)?linkbutton('申请调价','reprice',o.id):'');
     return section('散客委托与报价','<div class="ar-quote">'+facts([['航服业务号',o.businessNo||'未记录'],['报价进度',R.quoteState(o)],
       ['采购成本依据',q?.costBasis||o.costBasis||'待补'],
       ...(o.state!=='已取消'&&changes.some(c=>c.effective)?[['当前应收',amount(effect.sale,o.currency)],['当前采购成本',amount(effect.cost,o.currency)],
         ['当前预计毛利',amount(window.AirBusiness.round(effect.sale-effect.cost),o.currency)]]:[])])+
-      (q?accepted(q):'')+(o.retailSource?source(o):'')+paymentFacts(o,f)+history+actions+'</div>');
+      (q?accepted(q):'')+(o.retailSource?source(o):'')+paymentFacts(o,f)+history+'</div>');
   }
   function money(o){
     const {F,db,r}=DV.funds(o),f=R.financial(o,db);
     const advance=F.advanceAccounts(db).find(a=>a.id===F.advanceKey(r)&&a.available>0);
-    const apply=F.collectible(r)&&F.due(db,r)>0&&!o.retailSource;
-    return '<div class="ar-action">'+(apply?button('申请收款','collect-order',o.id,true):'')+
+
+    return '<div class="ar-action">'+
 
       (f.total!==null&&f.paid>f.total?line('实收超出应收 '+amount(F.round(f.paid-f.total),o.currency)+'，请核对原款'):'')+
       (advance?line('可用预收 '+amount(advance.available,o.currency),true):'')+
       line(o.retailSource?'内部委托按约定结算':f.credit.allowed?'已满足票前款项条件':f.credit.reasons.join('、'),true)+'</div>';
   }
   function check(o,drawer=false){
-    if(!R.retail(o)||!['待出票','出票中'].includes(o.state))return '';
+    if((!drawer&&!R.retail(o))||!['待出票','出票中'].includes(o.state))return '';
     const f=payment(o);
     const conditions=paymentFacts(o,f);
-    if(drawer)return conditions;
-    const {ready,results,common}=R.readiness(o,business(),M.businessDay(),f.credit);
+    if(drawer){
+      if(o.customerType==='内部'&&!R.retail(o))return facts([['结算方式','内部结算'],['内部接收方',o.receiver||o.customer],['供票依据',o.passNo||o.sourceOrder||o.group||'待核对'],['最晚出票时间',o.ticketDeadline||time(o)]]);
+      return conditions+(!f.later&&f.remaining>0&&!f.credit.exception?facts([['票前还差',amount(f.remaining,o.currency)]]):'');
+    }
+    const {results,common}=R.readiness(o,business(),M.businessDay(),f.credit);
     return section('出票前核对',conditions+
       (common.length?'<div class="ao-warning">'+esc(common.join('，'))+'</div>':'')+
       '<div class="ar-check">'+results.map(t=>'<div>'+line(t.person)+line((t.date||'日期待核')+' · '+(t.flight||'航班待核'))+
         '<strong class="'+(t.result==='可出票'?'ar-ready':'')+'">'+esc(t.result)+'</strong></div>').join('')+'</div>'+
-      (M.issueLimit(o)?button('核对订座时限','renew-limit',o.id):'')+(ready?button('出票','issue',o.id,true):'')+(o.tickets.some(t=>t.state==='结果待查')?button('查询出票结果','query-result',o.id):''));
+      (M.issueLimit(o)?button('核对订座时限','renew-limit',o.id):''));
   }
-  return {internal,estimate,review,quote,money,check,time,before};
+  return {internal,estimate,confirmation,quote,money,check,time,before};
 };

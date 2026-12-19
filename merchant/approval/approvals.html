@@ -1392,7 +1392,12 @@
       function submitModalAction() {
         if(activeApproval?.cruiseInventory && activeAction==='approve'){
           const decision=document.querySelector("input[name='approvalDecision']:checked")?.value||'通过';
-          try { CaesarCruiseInventory.decide(activeApproval.no,decision,opinionInput.value); renderApprovals(); closeModal(); toast(decision==='通过'?'审批通过，调整已生效':'已退回来源单据核对'); }
+          try {
+            const request=CaesarCruiseInventory.decide(activeApproval.no,decision,opinionInput.value);
+            renderApprovals(); closeModal();
+            const message=request.rows?.[0]?.charter?'审批通过，包船价格按有效期使用':'审批通过，调整已生效';
+            toast(decision==='通过'?message:'已退回来源单据核对');
+          }
           catch(error){toast(error.message);} return;
         }
         if(activeApproval?.cruisePurchase && activeAction==='approve'){

@@ -1,5 +1,5 @@
 'use strict';
-/* 三类供票沿用各自的名单、机位和报价步骤，共用委托人选择及接单条款。 */
+/* 三类供票沿用各自的名单、机位和报价步骤，共用委托人选择及客户约定。 */
 window.createAirCustomerEntry=function({field,esc,facts,section,amount,orders}){
 
   const A=window.AirCustomers,F=window.AirFunds,db=F.load();
@@ -90,7 +90,7 @@ window.createAirCustomerEntry=function({field,esc,facts,section,amount,orders}){
   }
   function assessment(o){
     const reasons=[];
-    if(scopeError(o))reasons.push('客户、供票公司或币种与接单条款不符，请核对所选机位和客户约定。');
+    if(scopeError(o))reasons.push('客户、供票公司或币种与客户约定不符，请核对所选机位和结算条件。');
     const v=o.clientTerms;
     if(v?.terms==='月结'){
       const test={...o,id:o.id||'__new__'};

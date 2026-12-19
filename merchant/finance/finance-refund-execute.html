@@ -31,7 +31,7 @@
   </style>
 </head>
 <body>
-  <script src="../../shared/member-marketing-model.js"></script><script src="../../shared/nav-merchant.js"></script>
+  <script src="../../shared/member-marketing-model.js"></script><script src="../../shared/member-refunds.js"></script><script src="../../shared/nav-merchant.js"></script>
 
   <section class="list-surface finance-refund-execute-list-surface" data-list-surface>
     <section class="filter-card filter-card-compact finance-refund-filter list-surface-filter" aria-label="退款执行筛选">
@@ -100,17 +100,6 @@
           </tr>
         </thead>
         <tbody id="refundRows">
-          <tr data-refund-no="RFD-HY-1022" data-approval="APR-HY-1022" data-order="OD-HY-1022" data-customer="李文博" data-product="云南深度8日" data-schedule="HY-YN-1108" data-source="退团退款" data-company="总部财务" data-method="原路退回" data-check="已校验" data-status="待退款" data-approved-date="2026-10-22" data-execute-date="" data-approved-amount="¥8,800" data-received="¥9,400" data-refunded="¥0" data-amount="¥8,800" data-loss="¥600" data-destination="微信支付原路退回" data-receiver="李文博" data-bank="微信支付" data-account-no="WX-ORIGINAL-HY1022" data-account-status="原支付单可退" data-predeposit="-" data-receivable="SKHY1022" data-receivable-amount="¥9,400" data-writeoff="¥9,400" data-remainder="¥0" data-receipt-no="WXHY1022" data-match-no="RKHY1022" data-original-method="微信支付" data-original-account="微信支付商户号 100***026" data-pay-account="线上支付清算户" data-remittance-no="-" data-bank-flow="-" data-voucher="未生成" data-nc="未生成" data-risk-note="审批通过退回原单积分 1,000 分" data-business-basis="名额已释放 / 已扣损600元 / 积分原路退还">
-            <td><div class="table-cell-main"><strong>RFD-HY-1022</strong><span>审批 APR-HY-1022</span></div></td>
-            <td><div class="table-cell-main"><strong>OD-HY-1022</strong><span>云南深度8日 / HY-YN-1108</span></div></td>
-            <td>李文博</td>
-            <td><div class="table-cell-main"><strong>退团退款</strong><span>审批通过 2026-10-22</span></div></td>
-            <td><div class="table-cell-main"><strong>¥9,400</strong><span>已收 ¥9,400 / 已退 ¥0</span></div></td>
-            <td><div class="table-cell-main"><strong class="amount-strong">¥8,800</strong><span>扣损 ¥600</span></div></td>
-            <td><div class="table-cell-main"><strong>原路退回</strong><span>微信支付原路退回</span></div></td>
-            <td><div class="table-cell-main"><span class="tag tag-green">已校验</span><span>原路退积分</span></div></td>
-            <td class="sticky-action"><div class="table-action"><button class="table-action-primary" type="button" data-primary-action>退款</button><button type="button" data-open-detail>详情</button></div></td>
-          </tr>
           <tr data-refund-no="RFD-20260621-0026" data-approval="APR-20260621-026" data-order="KS2024061826" data-customer="马晓丽" data-product="北欧四国15日" data-schedule="EU-NOR-20250725-001" data-source="退团退款" data-company="总部财务" data-method="原路退回" data-check="超时" data-status="待退款" data-approved-date="2026-06-21" data-execute-date="" data-approved-amount="¥36,000" data-received="¥36,000" data-refunded="¥0" data-amount="¥36,000" data-loss="¥0" data-destination="微信支付原路退回" data-receiver="马晓丽" data-bank="微信支付" data-account-no="WX-ORIGINAL-20260618026" data-account-status="原支付单可退" data-predeposit="-" data-receivable="SK20240618260" data-receivable-amount="¥36,000" data-writeoff="¥36,000" data-remainder="¥0" data-receipt-no="WX20260618026" data-match-no="RK20260618026" data-original-method="微信支付" data-original-account="微信支付商户号 100***026" data-pay-account="线上支付清算户" data-remittance-no="-" data-bank-flow="-" data-voucher="未生成" data-nc="未生成" data-risk-note="审批通过超过48小时未执行" data-business-basis="名额已释放 / 签证未送签 / 酒店未发生成本">
             <td><div class="table-cell-main"><strong>RFD-20260621-0026</strong><span>审批 APR-20260621-026</span></div></td>
             <td><div class="table-cell-main"><strong>KS2024061826</strong><span>北欧四国15日 / EU-NOR-20250725-001</span></div></td>
@@ -388,6 +377,7 @@
     (function initCruiseFinanceSource() {
       if(!window.CruiseAftersalesFinance){document.addEventListener('cruise-aftersales-finance-ready',initCruiseFinanceSource,{once:true});return;}
       CruiseAftersalesFinance.mount();
+      const memberRefunds=MemberRefunds.mount(document.getElementById('refundRows'),true);
       var rows = Array.from(document.querySelectorAll('#refundRows tr'));
       var detailTabs = Array.from(document.querySelectorAll('[data-detail-tab]'));
       var detailPanels = Array.from(document.querySelectorAll('[data-detail-panel]'));
@@ -549,7 +539,8 @@
       function renderSummary(row) {
         document.getElementById('refundSummaryGrid').innerHTML = gridHtml([
           ['退款单', escapeHtml(row.dataset.refundNo)],
-          ...(row.dataset.order==='OD-HY-1022'?[['实收及优惠','现金 ¥9,400 · 券 ¥500 · 积分抵 ¥100'],['扣损与退分','扣损 ¥600，只扣现金 · '+(row.dataset.status==='已完成'?'已退':'应退')+' 1,000 分']]:[]),
+          ...(memberRefunds.has(row.dataset.order)?[['实收及优惠','现金 '+memberRefunds.get(row.dataset.order).cash],['扣损与退分','扣损 '+row.dataset.loss+'，只扣现金 · '+(row.dataset.status==='已完成'?'已退':'应退')+' '+memberRefunds.get(row.dataset.order).points]]:[]),
+          ...(memberRefunds.get(row.dataset.order)?.note?[[ '部分退订',memberRefunds.get(row.dataset.order).note]]:[]),
           ['退款对象', escapeHtml(row.dataset.customer)],
           ['主状态', tagHtml(row.dataset.status)],
           ['本次退款', '<span class="amount-strong">' + escapeHtml(row.dataset.amount) + '</span>'],
@@ -799,6 +790,7 @@
           return;
         }
 
+        const beforeRefund={...activeRow.dataset};
         var flow = fieldValue('refundBankFlow');
         var method = activeRow.dataset.method;
         var message = '退款处理已确认';
@@ -902,10 +894,10 @@
             message = '退款已关闭';
           }
         }
-        if(activeRow.dataset.order==='OD-HY-1022'){
-          const M=CaesarCenters,s=M.load(undefined,true),o=s.orders.find(x=>x.id===activeRow.dataset.order);
-          if(activeRow.dataset.status==='已完成'&&o.status!=='已退款')M.refundPayment(s,o,amountNumber(activeRow.dataset.loss));
-          o.refundExecution={...activeRow.dataset};M.save(s);
+        if(activeRow.dataset.memberRefund){
+          const M=CaesarCenters,s=M.load(undefined,true);
+          try{M.confirmMemberRefund(s,activeRow.dataset);M.save(s);}catch(e){Object.assign(activeRow.dataset,beforeRefund);notify(e.message,'warning');return;}
+
         }
         updateRow(activeRow);
         applyFilters();
@@ -989,11 +981,11 @@
       }
 
       applyFilters();
-      const hyRow=rows.find(x=>x.dataset.order==='OD-HY-1022');
-      if(hyRow){
-       const o=CaesarCenters.load().orders.find(x=>x.id==='OD-HY-1022');
-       if(o?.refundExecution){Object.assign(hyRow.dataset,o.refundExecution);updateRow(hyRow);applyFilters();}
-       if(new URLSearchParams(location.search).get('refundNo')==='RFD-HY-1022')hyRow.querySelector('button')?.click();
+      for(const row of rows.filter(x=>x.dataset.memberRefund)){
+        const saved=memberRefunds.get(row.dataset.order).execution;
+        if(saved){Object.assign(row.dataset,saved);updateRow(row);applyFilters();}
+        if(new URLSearchParams(location.search).get('refundNo')===row.dataset.refundNo)row.querySelector('button')?.click();
+
       }
       var cruiseCase=new URLSearchParams(location.search).get('cruiseCase');
       var cruiseRow=rows.find(function(r){return r.dataset.cruiseCase===cruiseCase;});

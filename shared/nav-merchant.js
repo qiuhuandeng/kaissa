@@ -1438,6 +1438,7 @@
   const airTabStorage = "caesar-air-view:";
   let activeAirTab;
   function airTab(file, url, title) {
+    if (file === "tour/air-orders.html") return {href:file, title:title || "机票订单"};
     if (url.searchParams.get("fromAir")==="1" && ["sales/orders-detail.html","tour/schedules-detail.html"].includes(file)) file+="?fromAir=1";
     if (file === "tour/air-order-edit.html" && url.searchParams.get("type") === "team" && !url.searchParams.has("id")) {
       return {href:file+"?type=team", title:"新增团队票"};

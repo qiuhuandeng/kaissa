@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../../shared/style.css">
 </head>
 <body>
-  <script src="../../shared/member-marketing-model.js"></script><script src="../../shared/nav-merchant.js"></script>
+  <script src="../../shared/member-marketing-model.js"></script><script src="../../shared/member-refunds.js"></script><script src="../../shared/nav-merchant.js"></script>
 
   <section class="list-surface orders-after-sales-list-surface" data-list-surface>
     <section class="filter-card filter-card-compact aftersales-filter list-surface-filter" aria-label="售后筛选">
@@ -40,9 +40,6 @@
           </tr>
         </thead>
         <tbody id="afterSalesRows">
-          <tr data-product-type="参团游" data-type="退款" data-status="已通过" data-node="财务处理" data-date="2026-10-22" data-service-no="SH-HY-1022" data-order-no="OD-HY-1022" data-customer="李文博" data-passengers="2人" data-product="云南深度8日" data-schedule="HY-YN-1108" data-reason="整单取消" data-amount="退款 ¥8,800" data-deduction="扣损 ¥600" data-resource="已释放" data-contract="合同已解除" data-finance="RFD-HY-1022" data-owner="周宁">
-            <td><strong>SH-HY-1022</strong><span class="text-muted">订单 OD-HY-1022</span></td><td><strong>李文博</strong><span class="text-muted">2人</span></td><td>云南深度8日<span class="text-muted">HY-YN-1108</span></td><td>退款 ¥8,800<span class="text-muted">扣损 ¥600</span></td><td><span class="tag tag-green">已通过</span></td><td><div class="table-action"><button class="table-action-primary" type="button" data-open-after-detail>详情</button></div></td>
-          </tr>
           <tr data-product-type="参团游" data-type="转团/改期" data-status="已通过" data-node="客户补差" data-date="2026-06-29" data-service-no="TRF-20260629-003" data-order-no="KS2026062201055" data-customer="张丽华" data-passengers="4人" data-product="德捷奥深度10日" data-schedule="EU-DEAT-20260905-001 / 2026-09-05出发" data-reason="客户休假调整，从8月团期转至9月同线路团期" data-amount="补差 ¥2,400" data-deduction="扣损 ¥0" data-resource="新团期4个名额已锁定，原团期待补差后释放" data-contract="生成转团补充协议，更新团期和价格条款" data-finance="已生成补差应收单 SK20260629017，待收款" data-owner="王芳">
             <td><strong>TRF-20260629-003</strong><span class="text-muted">订单 KS2026062201055</span></td>
             <td><strong>张丽华</strong><span class="text-muted">4人</span></td>
@@ -193,6 +190,7 @@
       var contractExamples=ContractWorkflow.createState();
       try{var currentContract=JSON.parse(sessionStorage.getItem('caesar-contract-current-draft')||'null');if(currentContract?.o&&currentContract?.c){var oi=contractExamples.orders.findIndex(x=>x.id===currentContract.o.id);if(oi<0)contractExamples.orders.push(currentContract.o);else contractExamples.orders[oi]=currentContract.o;[...(currentContract.siblings||[]),...(currentContract.results||[currentContract.c])].forEach(c=>{var i=contractExamples.contracts.findIndex(x=>x.id===c.id);if(i<0)contractExamples.contracts.push(c);else contractExamples.contracts[i]=c;});(currentContract.sources||[]).forEach(x=>{if(!contractExamples.sources.some(y=>y.id===x.id))contractExamples.sources.push(x);});}}catch(_){}
       contractExamples.sources.forEach(function(src){var o=contractExamples.orders.find(x=>x.id===src.orderId),row=document.createElement('tr');Object.assign(row.dataset,{productType:o.business,type:'转团/改期',status:src.status==='已确认'?'已通过':'审批中',node:src.status==='已确认'?'变更已确认':'主管审批',date:'2026-09-24',serviceNo:src.id,orderNo:o.id,customer:o.customer,passengers:o.people.length+'人',product:o.product,schedule:o.trip,reason:src.after,amount:'金额变化 ¥'+src.delta,deduction:'以确认依据为准',resource:'无名额变化',contract:'待合同办理',finance:'按售后单另行处理',owner:o.owner,contractConfirmed:src.status});row.innerHTML='<td><strong>'+src.id+'</strong><span class="text-muted">'+o.id+'</span></td><td><strong>'+o.customer+'</strong><span class="text-muted">'+o.people.length+'人</span></td><td><strong>'+o.product+'</strong><span class="text-muted">'+o.trip+'</span></td><td>¥'+src.delta+'</td><td><span class="tag">'+row.dataset.status+'</span></td><td><div class="table-action"><button class="table-action-primary" data-open-after-detail>详情</button></div></td>';document.getElementById('afterSalesRows').appendChild(row);});
+      const memberRefunds=MemberRefunds.mount(document.getElementById('afterSalesRows'),false);
       var rows = Array.prototype.slice.call(document.querySelectorAll('#afterSalesRows tr'));
       var keywordInput = document.getElementById('afterSalesKeyword');
       var statusSelect = document.getElementById('afterSalesStatus');
@@ -462,15 +460,15 @@
         document.getElementById('afterSalesDetailSections').onclick=null;
         document.getElementById('afterSalesDetailSections').onchange=null;
         var sections = (detail.sections || []).slice();
-        if(data.orderNo==='OD-HY-1022'){
-         const o=CaesarCenters.load(undefined,true).orders.find(x=>x.id===data.orderNo);
-         sections.push({title:'原单优惠与退款',rows:[['订单金额','¥10,000'],['已用优惠券','¥500 · 不计入扣损'],['积分抵现','1,000 分抵 ¥100'],['实收现金','¥9,400'],['现金扣损','¥600'],['原路退现金','¥8,800'],['积分处理',o.status==='已退款'?'已原路退回 1,000 分':'退款完成后退回 1,000 分']]});
-        }
+        const member=memberRefunds.get(data.orderNo);
+        if(member)sections.push({title:'原单优惠与退款',rows:member.detail});
+
+
         if (data.cruiseTarget) sections.push({title:'邮轮转团核对',rows:[['原航次 / 舱型',data.schedule+' / '+data.cruiseOriginal],['目标航次',data.cruiseTarget],['目标方案',data.type==='退款'?'不转团':data.cruisePlan],['人数与舱房',data.passengers],['客户款处理',data.finance],['船方成本处理','船方预付、实际扣损与航次成本分别核对；本次未自动调整'],['原合同及收款',data.cruiseContract],['办理结果','待售后审批、资源确认与合同办理；原订单记录保留']]});
         var timeline = sections.filter(function (section) { return section.type === 'timeline'; });
         sections = sections.filter(function (section) { return section.type !== 'timeline'; }).concat(resultSections(data), timeline);
         document.getElementById('afterSalesDetailSections').innerHTML = sections.map(detailSectionHtml).join('');
-        if(data.orderNo==='OD-HY-1022')document.getElementById('afterSalesDetailSections').insertAdjacentHTML('beforeend','<a class="btn btn-secondary" href="../finance/finance-refund-execute.html?refundNo=RFD-HY-1022">关联退款单 RFD-HY-1022</a>');
+        if(member)document.getElementById('afterSalesDetailSections').insertAdjacentHTML('beforeend','<a class="btn btn-secondary" href="../finance/finance-refund-execute.html?refundNo='+encodeURIComponent(member.number)+'">关联退款单 '+escapeHtml(member.number)+'</a>');
         var src=contractExamples.sources.find(x=>x.id===data.serviceNo),original=contractExamples.contracts.find(c=>c.orderId===data.orderNo&&c.doc==='主合同'&&c.current),query=new URLSearchParams({orderNo:data.orderNo,source:'afterSales',sourceNo:data.serviceNo});
         if(original)query.set('contractNo',original.id);
         document.getElementById('afterSalesDetailSections').insertAdjacentHTML('beforeend','<article class="aftersales-detail-card"><h3>合同处理</h3><div class="aftersales-summary-grid">'+item('关联原合同',original?original.id:'按订单查询，合同编号待核对')+item('原签署平台',original?ContractWorkflow.channel.name(original):'待核对')+item('原合同版本',original?original.version+' / '+original.templateVersion:'待核对')+item('变更依据确认',src?src.status:'以订单资料、资源及费用确认记录为准')+item('游客范围',data.passengers)+item('出行及服务变化',src?src.before+' → '+src.after:data.schedule+' / '+data.reason)+item('金额调整',src?'¥'+src.beforeAmount+' → ¥'+src.afterAmount:data.amount)+item('建议办理',data.type==='退团/退订'?'核对退订范围后选择变更或解除':'补充协议或新版本')+'</div><p>售后审批通过后仍需核对变更资料；合同解除与退款分别办理，原文件保留。</p><a href="contracts.html?'+escapeHtml(query.toString())+'">查看合同并办理</a></article>');

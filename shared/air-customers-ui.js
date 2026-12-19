@@ -170,11 +170,11 @@
     const fundsUrl=id=>'../finance/air-funds.html?order='+encodeURIComponent(id);
     let body;
     if(view==='订单与团队'){
-      body=panel('订单与团队',table(['订单号 / 接单名称','票种 / 团号','旅客','收款条件 / 依据','订单状态','已收','未收'],s.orders.map(o=>{
+      body=panel('订单与团队',table(['订单号 / 结算客户','票种 / 团号','旅客','收款条件 / 依据','订单状态','已收','未收'],s.orders.map(o=>{
         const plan=F.collectible(o)?F.receivablePlan(db,o):null;
-        return [link(o.id,orderUrl(o))+small(o.customer),E(o.type||'票款记录')+(o.type==='团队票'&&(o.externalGroup||o.group)?'<br>'+link(o.externalGroup||o.group,'air-teams.html?order='+encodeURIComponent(o.id)):small(o.group||'无团号')),
+        return [link(o.id,orderUrl(o))+small(o.customer),E(window.AirOrders?.orderType(o)||o.type||'票款记录')+(o.type==='团队票'&&(o.externalGroup||o.group)?'<br>'+link(o.externalGroup||o.group,'air-teams.html?order='+encodeURIComponent(o.id)):small(o.group||'无团号')),
           E(o.people?.map(p=>p.name).join('、')||'—'),E(o.customerType==='内部'?'内部结算':F.credit(db,o).terms)+small(o.clientTerms?contract(o.clientTerms):'原单约定'),
-          E(o.state),plan?money(plan.paid):'—',plan?money(plan.remaining):'—'];
+          E(window.AirOrders?.orderStage(o)||o.state),plan?money(plan.paid):'—',plan?money(plan.remaining):'—'];
       }),'暂无关联机票订单'));
     }else if(view==='账单与款项'){
       body=panel('收款汇总 · '+c.currency,facts([['已收',money(s.paid)],['未收',money(s.remaining)],['其中逾期',money(s.overdue)],['金额或分配待核',s.unknown+' 单']]))+
