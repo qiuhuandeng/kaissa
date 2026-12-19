@@ -1,9 +1,39 @@
 (function () {
   const bootScript = document.currentScript;
+  // 发布时填入带内容版本的文件名。本地直接打开 HTML 仍使用原目录。
+  const shellAssets = {};
+  const assetUrl = file => new URL(shellAssets[file.split("?")[0]] || file, bootScript.src).href;
+  const libraries = {
+    JSZip: "vendor/jszip-3.10.1.min.js",
+    CaesarPdfText: "vendor/pdfjs-5.7.284-text.min.js",
+    AirOrdersExcel: "air-orders-excel.js",
+    echarts: "vendor/echarts-6.0.0.min.js"
+  };
+  const loadingLibraries = new Map();
+  window.caesarLoadLibrary = function (name) {
+    if (!Object.hasOwn(libraries, name)) return Promise.reject(new Error("未知组件"));
+    if (window[name]) return Promise.resolve(window[name]);
+    if (!loadingLibraries.has(name)) {
+      const request = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = assetUrl(libraries[name]);
+        script.dataset.caesarShell = "true";
+        const fail = () => {
+          script.remove();
+          reject(new Error("组件未能加载，请重试"));
+        };
+        script.onload = () => window[name] ? resolve(window[name]) : fail();
+        script.onerror = fail;
+        document.head.append(script);
+      }).finally(() => loadingLibraries.delete(name));
+      loadingLibraries.set(name, request);
+    }
+    return loadingLibraries.get(name);
+  };
   if (!document.querySelector('script[data-caesar-action-menus]')) {
     const actionMenuScript = document.createElement('script');
     actionMenuScript.dataset.caesarActionMenus = 'true';
-    actionMenuScript.src = new URL('action-menus.js?v=20261018-global1', bootScript.src).href;
+    actionMenuScript.src = assetUrl('action-menus.js?v=20261018-global1');
     actionMenuScript.async = false;
     document.head.appendChild(actionMenuScript);
   }
@@ -1645,7 +1675,7 @@
         const script = document.currentScript;
         // 站内消息与采购附件属于常驻顶栏。异步加载的消息控件不随首个业务页销毁。
         if (!handler || script === bootScript || script?.matches("[data-caesar-action-menus], [data-caesar-shell]") ||
-            script?.src.split("?")[0].endsWith("/cruise-purchase-model.js") ||
+            script?.src.split("?")[0].endsWith("cruise-purchase-model.js") ||
             (!script && window.event?.type !== "DOMContentLoaded" && !runningReady)) {
           return add.call(this, type, handler, options);
         }
@@ -1703,14 +1733,32 @@
   const styleSelector = 'style,link[rel="stylesheet"]';
   function pageStyles(doc, url) {
     return Array.from(doc.querySelectorAll(styleSelector)).filter(node =>
-      !node.href || new URL(node.getAttribute("href"), url).pathname !== sharedStylePath);
+      !node.hasAttribute("data-merchant-core") &&
+      (!node.href || new URL(node.getAttribute("href"), url).pathname !== sharedStylePath));
+  }
+
+  // 只在当前标签页短时复用静态 HTML。每次仍重新构建页面，读取最新业务数据。
+  const routeHtml = new Map();
+  async function readRoute(url, signal, priority) {
+    const cached = routeHtml.get(url.href);
+    if (cached?.expires > Date.now()) return cached.html;
+    const response = await fetch(url.href, {signal, priority, headers: {"X-Requested-With": "caesar-pjax"}});
+    if (!response.ok) throw new Error("页面加载失败 " + response.status);
+    const html = await response.text();
+    if (!signal.aborted && html.length < 512000 && html.includes("data-merchant-core") &&
+        !/no-store|private/i.test(response.headers.get("Cache-Control") || "")) {
+      routeHtml.delete(url.href);
+      routeHtml.set(url.href, {html, expires:Date.now() + 60000});
+      if (routeHtml.size > 12) routeHtml.delete(routeHtml.keys().next().value);
+    }
+    return html;
   }
 
   // 先并行准备目标依赖，原页面在网络等待期间保持可见。仅在切换时启用目标样式。
-  async function prepareRoute(url, signal, pending) {
-    const response = await fetch(url.href, {signal, headers: {"X-Requested-With": "caesar-pjax"}});
-    if (!response.ok) throw new Error("页面加载失败 " + response.status);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+  async function prepareRoute(url, signal, pending, priority = "auto") {
+    const html = await readRoute(url, signal, priority);
+    if (signal.aborted) return null;
+    const doc = new DOMParser().parseFromString(html, "text/html");
     if (!doc.querySelector('script[src*="nav-merchant.js"]')) return null;
     const scripts = Array.from(doc.querySelectorAll("script")).filter(node =>
       !node.src?.includes("nav-merchant.js") && (!node.type || /javascript|module/.test(node.type)));
@@ -1718,11 +1766,14 @@
     const wait = [];
     function stage(node) {
       pending.push(node);
+      node.fetchPriority = priority;
       wait.push(new Promise((resolve, reject) => {
         node.onload = resolve;
         node.onerror = () => reject(new Error("资源加载失败 " + node.href));
       }));
-      document.head.append(node);
+      // 原 @import 位于公共规则之前，切页时也保持相同的层叠顺序。
+      const core = node.hasAttribute("data-merchant-module") && document.head.querySelector("[data-merchant-core]");
+      document.head.insertBefore(node, core || null);
     }
     for (const script of scripts) {
       script.remove();
@@ -1749,6 +1800,40 @@
       await Promise.race([Promise.all(wait), cancelled]);
     }
     return {doc, scripts, styles};
+  }
+
+  // 仅预取鼠标停留的一个菜单或标签。保留旧页面，不执行脚本、不修改地址或单据。
+  let hoverTimer, warmed;
+  function discardWarmRoute() {
+    clearTimeout(hoverTimer);
+    if (!warmed) return;
+    clearTimeout(warmed.expiry);
+    warmed.request.abort();
+    warmed.pending.forEach(node => node.remove());
+    warmed = null;
+  }
+
+  function warmMenu(event) {
+    const link = event.target.closest?.(".nav-secondary-panel a.nav-item, a.page-tab, a.nav-primary-item");
+    if (!link || link.contains(event.relatedTarget) || event.pointerType !== "mouse" || !isPjaxLink(link)) return;
+    const url = merchantDestination(new URL(link.href));
+    const connection = navigator.connection;
+    if (!isMerchantPage(url) || !isDemoFileAllowed(fileFromUrl(url)) || url.href === location.href ||
+        connection?.saveData || /2g/.test(connection?.effectiveType) || warmed?.href === url.href) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      if (!link.matches(":hover") || pendingRoute || mounting || document.hidden) return;
+      discardWarmRoute();
+      const entry = warmed = {href:url.href, request:new AbortController(), pending:[]};
+      entry.expiry = setTimeout(discardWarmRoute, 15000);
+      entry.route = prepareRoute(url, entry.request.signal, entry.pending, "low");
+      entry.route.catch(() => {
+        if (warmed === entry) {
+          routeHtml.delete(entry.href);
+          discardWarmRoute();
+        }
+      });
+    }, 220);
   }
 
   async function runPageScripts(scripts, content) {
@@ -1879,7 +1964,8 @@
     if (window[globalName]) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = new URL(file, bootScript.src).href;
+      script.src = assetUrl(file);
+      script.fetchPriority = "low";
       script.dataset.caesarShell = "true";
       script.onload = resolve;
       script.onerror = reject;
@@ -2469,9 +2555,16 @@
     }
     // 只取消尚未提交的加载。开始执行页面脚本后，下一次切换等本次初始化结束再处理。
     pendingRoute?.abort();
-    const request = pendingRoute = new AbortController();
+    const prepared = warmed?.href === url.href ? warmed : null;
+    if (prepared) {
+      clearTimeout(prepared.expiry);
+      warmed = null;
+      prepared.pending.forEach(node => { node.fetchPriority = "auto"; });
+    }
+    discardWarmRoute();
+    const request = pendingRoute = prepared?.request || new AbortController();
     const { signal } = request;
-    const pending = [];
+    const pending = prepared?.pending || [];
     let committed = false;
     try {
       if (mounting) await mounting;
@@ -2486,7 +2579,7 @@
       }
       document.querySelector(".main-area > .content").classList.add("caesar-content-loading");
       const allowed = isDemoFileAllowed(fileFromUrl(url));
-      const route = allowed ? await prepareRoute(url, signal, pending) : null;
+      const route = allowed ? await (prepared?.route || prepareRoute(url, signal, pending)) : null;
       if (signal.aborted) return;
       if (allowed && !route) {
         // 独立入口及旧地址跳转页保留原页面生命周期。
@@ -2498,12 +2591,14 @@
       await mounting;
     } catch (error) {
       if (signal.aborted) return;
+      routeHtml.delete(url.href);
       if (committed) showPageLoadError(null, url, error);
       else {
         if (!options.push) restorePreviousAddress();
         showToast("页面未能加载，请重试。", {type:"error", title:error.message});
       }
     } finally {
+      if (!committed) request.abort();
       for (const node of pending) {
         if (!committed || node.rel === "preload") node.remove();
       }
@@ -2544,6 +2639,7 @@
   function initPjaxNavigation() {
     if (document.documentElement.dataset.pjaxReady === "true") return;
     document.documentElement.dataset.pjaxReady = "true";
+    if (location.protocol !== "file:") document.addEventListener("pointerover", warmMenu);
 
     history.replaceState({ caesarPjax: true }, "", window.location.href);
     historyIndex = window.navigation?.currentEntry?.index;
@@ -3802,7 +3898,7 @@
   // 导航不再等待配置请求。默认全量菜单可立即使用，配置文件并行加载。
   if (!window.CAESAR_DEMO_CONFIG_LOADED) {
     const config = document.createElement("script");
-    config.src = new URL("demo-config.js", bootScript.src).href;
+    config.src = assetUrl("demo-config.js");
     config.dataset.caesarDemoConfig = "true";
     config.onload = () => { window.CAESAR_DEMO_CONFIG_LOADED = true; };
     document.head.append(config);

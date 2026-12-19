@@ -6,6 +6,7 @@
   let zipScript;
 
   function zipLibrary(){
+    if(root.caesarLoadLibrary)return root.caesarLoadLibrary('JSZip');
     if(root.JSZip)return Promise.resolve(root.JSZip);
     if(!zipScript){
       zipScript=new Promise((resolve,reject)=>{

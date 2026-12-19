@@ -5,6 +5,7 @@
   let loading;
   function script(name) { return new Promise((resolve, reject) => { const s = document.createElement('script'); s.src = new URL(name, base).href; s.onload = resolve; s.onerror = () => { s.remove(); reject(Error('文件工具加载失败，请重试')); }; document.head.append(s); }); }
   async function excel() {
+    if (window.caesarLoadLibrary) return window.caesarLoadLibrary('AirOrdersExcel');
     if (!loading) loading = (async () => { if (!window.JSZip) await script('vendor/jszip-3.10.1.min.js'); if (!window.AirOrdersExcel) await script('air-orders-excel.js?v=20261018-import-drawer2'); })().catch(e => { loading = null; throw e; });
     await loading; return window.AirOrdersExcel;
   }

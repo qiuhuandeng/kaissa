@@ -40,7 +40,20 @@ U.read=(container=document.querySelector('#cxLayer'))=>{const out={};container.q
 U.description=(obj)=>`<dl class="cx-description">${Object.entries(obj).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v??'—')}</dd>`).join('')}</dl>`;
 U.steps=(nodes,index)=>`<div class="cx-steps">${nodes.map((n,i)=>`<div class="${i===index?'active':i<index?'done':''}"><span>${i<index?'✓':i+1}</span>${esc(n)}</div>`).join('')}</div>`;
 U.stats=items=>`<div class="cx-stats ${items.length===6?'six':''}">${items.map(([name,value])=>`<div class="cx-stat"><span>${esc(name)}</span><strong>${typeof value==='number'?num(value):esc(value)}</strong></div>`).join('')}</div>`;
-U.chart=(id,labels,values,name='数量',type='line')=>{const el=document.getElementById(id);if(!el)return;const c=root.echarts.init(el);c._cxModal=!!el.closest('#cxLayer');c.setOption({animation:false,tooltip:{trigger:'axis'},grid:{top:25,left:65,right:25,bottom:35},xAxis:{type:'category',data:labels,axisLine:{lineStyle:{color:'#cdd6e2'}},axisLabel:{color:'#667085'}},yAxis:{type:'value',axisLabel:{color:'#667085'},splitLine:{lineStyle:{color:'#edf0f5'}}},series:[{name,type,data:values,smooth:true,itemStyle:{color:'#2874ef'},areaStyle:type==='line'?{color:'#2874ef15'}:undefined}]});U.charts.push(c);};
+U.chart=async(id,labels,values,name='数量',type='line')=>{
+  const el=document.getElementById(id);if(!el)return;
+  if(!root.echarts){
+    el.textContent='图表加载中…';
+    try{await root.caesarLoadLibrary('echarts');}
+    catch{
+      if(!el.isConnected)return;
+      const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';
+      retry.textContent='重新加载图表';retry.onclick=()=>U.chart(id,labels,values,name,type);el.replaceChildren(retry);return;
+    }
+    if(!el.isConnected || root.CaesarCenterUI!==U)return;
+    el.replaceChildren();
+  }
+  const c=root.echarts.init(el);c._cxModal=!!el.closest('#cxLayer');c.setOption({animation:false,tooltip:{trigger:'axis'},grid:{top:25,left:65,right:25,bottom:35},xAxis:{type:'category',data:labels,axisLine:{lineStyle:{color:'#cdd6e2'}},axisLabel:{color:'#667085'}},yAxis:{type:'value',axisLabel:{color:'#667085'},splitLine:{lineStyle:{color:'#edf0f5'}}},series:[{name,type,data:values,smooth:true,itemStyle:{color:'#2874ef'},areaStyle:type==='line'?{color:'#2874ef15'}:undefined}]});U.charts.push(c);};
 U.allocationSummary=rows=>{const totals={};rows.forEach(r=>{const name=r.label||M.partyName(r.party);totals[name]=(totals[name]||0)+r.amount;});return Object.entries(totals).map(([name,amount])=>name+' '+money(amount)).join('／')||'—';};
 U.allocationTable=rows=>U.table(rows.map((r,i)=>({...r,id:String(i),label:r.label||M.partyName(r.party),rate:num(r.percent,2)+'%'})),[{key:'label',label:'承担方'},{key:'subject',label:'承担主体'},{key:'rate',label:'承担比例'},{key:'amount',label:'分摊金额',format:'money'}],[],{all:true});
 U.enrich=(r)=>{const x={...r},u=U.user(r.uid),a=U.activity(r.activity||r.target);if(u){x.phone=u.phone;x.memberName=u.name;}if(r.period===undefined&&r.start)x.period=r.start.replace('T',' ')+' 至 '+r.end?.replace('T',' ');if(a){x.activityName=a.name;if(['活动报批','活动变更'].includes(r.kind)){x.name=a.name;x.level=a.level;x.targetAmount=a.target;}}if(r.template||r.coupon){x.activityName=a?.name||'常规券';const w=r.coupon?U.state.wallet.find(w=>w.id===r.coupon):r;x.task=r.task||w?.task||'';x.promotion=r.promotion||w?.promotion||'';x.method=w?.method||r.method||(r.points?'积分兑换':'定向发放');}if(r.uids){const ws=U.state.wallet.filter(w=>w.task===r.id);x.sentCount=U.state.messages.filter(m=>m.task===r.id).length;x.receivedCount=ws.length;x.usedCount=ws.filter(w=>w.status==='已使用').length;x.tierLabel=r.tierLabel||r.tier;}if(r.nodes)x.node=r.status==='审批中'?r.nodes[r.step]||'复核完成':'审批结束';if(r.limit)x.frequencyLabel=r.frequency+'最多'+r.limit+'次';if(r.type&&r.tiers){x.pricingLabel=M.couponPricingLabel(r);x.tierCount=r.tiers.length;x.activityCount=r.activityIds.length;}if(r.id?.startsWith?.('HT')&&r.uid)x.job=r.id.split('-')[0];if(r.coupons){x.scene=r.delivery?.scene||'直客';x.couponCount=r.coupons.length;x.scheduleCount=U.state.whitelist.filter(t=>t.activity===r.id).length;}

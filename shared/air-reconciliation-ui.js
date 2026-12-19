@@ -680,6 +680,7 @@ async function fileChanged(input){
   const target=batch.batch||batch;
   if(!f)return;
   target.reading=true;
+  $('#ar-file-note').textContent='正在读取账单，请稍候…';
   try{
     R.must(f.size<=12*1024*1024,'文件超过 12 MB，请拆分核对');
     const result=batch.batch?.sheet.kind==='平台订单'?await platformDocument(f):/\.pdf$/i.test(f.name)?await X.readPDF(f):{text:await f.text(),warnings:[]};

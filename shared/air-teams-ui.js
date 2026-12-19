@@ -313,7 +313,7 @@
      '<p class="at-meta">使用演示模板，正式格式须经航司确认。每家航司只接收自己承运的航段。</p>',primary('下载名单','download'));
  }
  async function download(){
-   const zip=new JSZip();
+   const JSZip=window.JSZip || await window.caesarLoadLibrary('JSZip');const zip=new JSZip();
    for(const [i,f] of files.entries()){
      const filename=[i+1,f.carrier,f.origin,f.people+'人',f.version,'修订'+f.revision].join('-');
      const blob=await X.workbook([],null,[f.headers,...f.rows]);zip.file(filename+'.xlsx',await blob.arrayBuffer());

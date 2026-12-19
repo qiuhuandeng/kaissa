@@ -4,14 +4,15 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '..', process.argv[2] || '.');
+const originalPath = name => name.replace(/\/_v[0-9a-f]{16}-/, '/');
 let releaseConfig, releasePricing, failPricing = false;
 const config = new Promise(resolve => { releaseConfig = resolve; });
 const pricing = new Promise(resolve => { releasePricing = resolve; });
 const server = http.createServer(async (req, res) => {
   const name = new URL(req.url, 'http://local/').pathname;
   if (name === '/favicon.ico') return res.writeHead(204).end();
-  if (name === '/shared/demo-config.js') await config;
+  if (originalPath(name) === '/shared/demo-config.js') await config;
   if (name === '/merchant/product/product-pricing.html') {
     if (failPricing) return res.writeHead(503).end();
     await pricing;
@@ -22,7 +23,7 @@ const server = http.createServer(async (req, res) => {
     const data = await fs.readFile(file);
     const mime = {'.css':'text/css','.js':'application/javascript','.html':'text/html','.svg':'image/svg+xml'};
     res.setHeader('Content-Type', mime[path.extname(file)] || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.setHeader('Cache-Control', originalPath(name) !== name ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
     res.end(data);
   } catch { res.writeHead(404).end(); }
 });
@@ -41,7 +42,7 @@ const server = http.createServer(async (req, res) => {
       // 付款管理内部原有两个独立业务子页，单独记录顶层文档的资源。
       if (r.frame() !== page.mainFrame()) return;
       if (r.isNavigationRequest()) documents.push(r.url());
-      requests.push(new URL(r.url()).pathname);
+      requests.push(originalPath(new URL(r.url()).pathname));
     });
     const ready = sel => page.locator('.main-area > .content:not(.caesar-content-loading) ' + sel).first().waitFor();
     const menu = name => page.locator('.nav-secondary-panel a.nav-item[title="' + name + '"]');

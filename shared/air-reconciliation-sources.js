@@ -263,7 +263,8 @@ function pdfData(pages){
   return {text:csv(records),warnings};
 }
 async function readPDF(file){
-  const loading=globalThis.CaesarPdfText.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,useWasm:false,disableFontFace:true,useSystemFonts:true});
+  const pdf=globalThis.CaesarPdfText || await globalThis.caesarLoadLibrary('CaesarPdfText');
+  const loading=pdf.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,useWasm:false,disableFontFace:true,useSystemFonts:true});
   try{
     const doc=await loading.promise,pages=[];
     must(doc.numPages<=500,'单次最多读取 500 页');

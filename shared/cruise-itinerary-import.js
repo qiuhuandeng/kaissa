@@ -22,6 +22,7 @@
   ]);
 
   function loadScript(file, global) {
+    if (window.caesarLoadLibrary) return window.caesarLoadLibrary(global);
     if (window[global]) return Promise.resolve(window[global]);
     if (!pendingScripts.has(file)) {
       const load = new Promise((resolve, reject) => {

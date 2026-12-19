@@ -12,6 +12,7 @@
     let grid=[];
     if(/\.csv$/i.test(file.name))grid=csvParse((await file.text()).replace(/^\uFEFF/,''));
     else if(/\.xlsx$/i.test(file.name)){
+      const JSZip=globalThis.JSZip || await root.caesarLoadLibrary('JSZip');
       const zip=await JSZip.loadAsync(await file.arrayBuffer());
       const readXML=async name=>{const f=zip.file(name);if(!f)throw Error('Excel缺少工作表或不符合标准XLSX格式');const s=await f.async('string');if(s.length>15000000)throw Error('Excel工作表过大');return xml(s);};
       const wb=await readXML('xl/workbook.xml'),rels=await readXML('xl/_rels/workbook.xml.rels');
@@ -39,6 +40,7 @@
   async function workbook(rows,errors,customGrid){
     const head=errors?headers.concat(['原文件行号','错误原因']):headers;
     const grid=customGrid||[head,...rows.map((r,i)=>fields.map(f=>r[f]??'').concat(errors?[r.sourceRow||i+2,(errors[i]||[]).join('；')]:[]))];
+    const JSZip=globalThis.JSZip || await root.caesarLoadLibrary('JSZip');
     const zip=new JSZip();
     zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
     zip.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
