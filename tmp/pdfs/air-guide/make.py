@@ -14,7 +14,7 @@ c=canvas.Canvas(str(dst),pagesize=(W,H),pageCompression=1,lang='zh-CN')
 c.setTitle('航服业务操作手册｜从购票需求到财务凭证')
 c.setAuthor('凯撒旅游 · 航服中心')
 c.setSubject('业务部门图文指南 · 按岗位查找页面、数据来源、操作步骤及交接事项')
-c.setViewerPreference('DisplayDocTitle',True)
+c.setViewerPreference('DisplayDocTitle','true')
 C=HexColor
 navy='#112C49'; ink='#193450'; muted='#506882';light='#D9E3EE';white='#FFFFFF';aqua='#008375';blue='#2157BA';orange='#D95B2B';hint='#F1F6FA'
 palette=['',blue,'#067E79','#94501A','#5147AC','#16658C']
@@ -181,7 +181,7 @@ def routepage(n,r):
     note('还有一种情况~外部现结或分次收款按订单收款，不等月结出账。供应商已按单随结的确认单，也不要重复纳入账期对账。',ac);foot(ac)
 # CSS coordinates are measured from each captured viewport. Clip the partial row at the edge of a scroll area.
 crops={'teamhand':(86,341),'bill':(0,325),'billlines':(0,334),'billview':(0,298),'issueentry':(0,344),'delivery':(0,304),'supplyreview':(0,345),'settledetail':(0,303),'stocknew':(0,333),'bspdetail':(0,321),'claimseat':(0,304),'short':(81,330),'platformitems':(54,322),'change':(0,402),'pay':(0,397),'banktwo':(0,309),'daily':(0,260),'supplierfile':(0,298),'invoice':(0,290)}
-extra={'team':[(1017,183,52,42)],'confirm':[(86,160,218,56)],'delivery':[(39,104,110,25)],'supplyreview':[(41,205,419,47)],'external':[],'prices':[(49,215,321,60)],'bspnew':[(32,79,892,54)],'return':[(31,292,235,33)],'internal':[(643,246,78,26)],'platformitems':[(633,123,92,38)]}
+extra={'team':[(1035,194,44,26)],'confirm':[(466,151,170,64)],'delivery':[(39,104,110,25)],'supplyreview':[(41,204,412,51)],'external':[],'prices':[(378,214,336,62)],'bspnew':[(32,79,892,54)],'return':[(31,292,235,33)],'internal':[],'platformitems':[(633,123,92,38)]}
 def shot(key):
     cfg=json.loads(Path(key+'.json').read_text(encoding='utf8'))
     w=cfg['w'];h=cfg['h'];top,bot=crops.get(key,(0,h))
@@ -192,7 +192,7 @@ def shot(key):
     c.drawImage(key+'.png',xx,H-yy-(h-top)*scale,ww,h*scale,mask='auto')
     marks=[z[:4] for z in cfg['targets'] if z[2]<w*.53 and z[4] not in ['退票','改签','新增散客票','新增团队票','退回','平台计算期末','本次结果','部分已付','已分配实收','票前应到','待接收','本团采购','供票详情','票价与结算','待出账','HFZD09-T01','对账状态']]
     if key in ['teamnew','daily','prices','claimseat','precheck','choose','billlines','internal','platformitems','banktwo','invoicepool','return','team','confirm','settledetail']:marks=[]
-    bespoke={'teamnew':[(40,226,108,37),(395,226,145,37),(750,226,125,37)],'choose':[(912,65,160,80)],'claimseat':[(430,16,52,46),(985,94,89,36)],'precheck':[(378,218,140,66),(735,218,152,66)],'daily':[(446,182,390,48)],'billlines':[(162,119,119,53),(407,153,131,31)],'internal':[(1013,147,56,28)],'invoicepool':[(763,125,136,44)],'banktwo':[(95,146,118,129)],'settledetail':[(23,245,350,48)],'bspdetail':[(19,242,92,24)],'stocknew':[(28,93,96,28)],'issueform':[(31,291,110,24)],'alloc':[(91,164,59,39)]}
+    bespoke={'advance':[(694,259,139,64)],'platformcash':[(495,254,138,66)],'teamnew':[(40,226,108,37),(395,226,145,37),(750,226,125,37)],'choose':[(912,65,160,80)],'claimseat':[(430,16,52,46),(985,94,89,36)],'precheck':[(378,218,140,66),(735,218,152,66)],'daily':[(446,182,390,48)],'billlines':[(162,119,119,53),(407,153,131,31)],'internal':[(1013,147,56,28)],'invoicepool':[(763,125,136,44)],'banktwo':[(95,146,118,129)],'settledetail':[(23,245,350,48)],'bspdetail':[(17,243,112,24)],'stocknew':[(28,93,96,28)],'issueform':[(31,291,110,24)],'alloc':[(91,164,59,39)]}
     for x,y,a,b in bespoke.get(key,marks)+extra.get(key,[]):
         if y+b>bot+1 or y<top:continue
         box(xx+x*scale-1.6,yy+(y-top)*scale-1.2,a*scale+3.2,b*scale+2.4,'',2.5,orange,1.08)
