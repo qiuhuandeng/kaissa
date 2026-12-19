@@ -31,7 +31,7 @@ async function run(browser){
   await ab('send-confirm');
  };
  const approve=async key=>{
-  await ab('submit-settlement');await click('a[href*="approvals.html?business=air"][href*="'+key+'"]');
+  await ab('submit-settlement');await go('approval/approvals.html?business=air&kind=settlement&id='+key);
   await click('[data-ab=decision][data-id$="通过"]');
   await ab('review','settlement|'+key);
   await click('[data-ab=decision][data-id$="通过"]');
@@ -62,27 +62,27 @@ async function run(browser){
   console.log('应结业务、结算记录、三档宽度、三种日期及费用筛选通过');
   await go('tour/air-teams.html');
   await p.locator('.at-list tr').filter({hasText:group}).locator('[data-at=open]').first().click();
-  await click('[data-at=view][data-id="费用与结算"]');await link('查看原结算');assert.match(await text(),/HFJS20261017001/);
+  await click('[data-at=view][data-id="费用与结算"]');await link(id);assert.match(await text(),/HFJS20261017001/);
   for(const arg of ['order=HF20261017S01','teamOrder=HF20261017S02']){
    await go(entry+'?'+arg);assert.match(await text(),/HFJS20261017001/);
   }
   await approve(id);assert.equal((await source()).state,'待结算推送');await shot('02-approved');
-  await link('查看接收费用');assert.match(await text('#aic-body'),/已审批，待航服结算推送/);
+  await go('tour/fulfillment-cost.html?tab=internal-air&group='+group+'&supply='+id);assert.match(await text('#aic-body'),/已审批，待航服结算推送/);
   assert.equal(await count('[data-aic=accept]'),0);await link('返回航服原单核对');
   await send('结果待查');assert.equal(await text('[data-ab=send]'),'查询回执');
   const first=await source();await send('未送达');assert.equal((await source()).delivery.attempt,first.delivery.attempt);
   assert.equal(await text('[data-ab=send]'),'重新推送');
   await send('已送达');assert.equal(await count('[data-ab=send]'),0);
-  await link('查看接收费用');await p.locator('#aic-note').fill('核对旅客与通行号');await click('[data-aic=reject]');
+  await go('tour/fulfillment-cost.html?tab=internal-air&group='+group+'&supply='+id);await p.locator('#aic-note').fill('核对旅客与通行号');await click('[data-aic=reject]');
   assert.equal(await count('[data-aic=accept]'),0);await link('返回航服原单核对');
   assert.equal(await text('[data-ab=send]'),'核对重送');await send('已送达');
-  await link('查看接收费用');await p.locator('#aic-checked').check();await click('[data-aic=accept]');
+  await go('tour/fulfillment-cost.html?tab=internal-air&group='+group+'&supply='+id);await p.locator('#aic-checked').check();await click('[data-aic=accept]');
   assert.equal(await count('[data-aic=accept]'),0);assert.match(await text('#aic-body'),/已接收成本记录/);
   assert.equal(await p.evaluate(()=>AirInternalCost.load().receipts[0].accepted.amount),81000);
   await p.reload();assert.equal(await count('[data-aic=accept]'),0);await shot('03-accepted');
   await link('返回航服原单核对');assert.match(await text(),/已接收/);
   console.log('原两人团只提交一次，主管和财务通过后仍不可接收，未知先查、未送达重试、退回核对及重送后只接收 81,000');
-  await ab('tab','收付明细');await link('办理剩余收款');
+  await ab('tab','收付明细');assert.equal(await count('#ab-drawer a[href*="due=1"]'),0);await go('finance/air-funds.html?due=1&settlement='+id);
   assert.match(await text('#af-due-selection'),/已选 2 笔订单.*31,000/);
   for(const [keyword,n] of [[group,2],['HF20261017S01',1],['北京凯撒国际旅行社',null],[id,2]]){
    await p.locator('[name=dueKeyword]').fill(keyword);await af('due-search');
@@ -93,7 +93,7 @@ async function run(browser){
     for(const row of await rows.allInnerTexts())assert.ok(row.includes(keyword),row);
    }
   }
-  await go(detail);await ab('tab','收付明细');await link('办理剩余收款');await shot('04-due-orders','#af-due-results');
+  await go(detail);await ab('tab','收付明细');assert.equal(await count('#ab-drawer a[href*="due=1"]'),0);await go('finance/air-funds.html?due=1&settlement='+id);await shot('04-due-orders','#af-due-results');
   await af('due-collect');await af('collection-submit');assert.match((await text('#af-drawer')).replace(/\s/g,''),/已到账认款¥0\.00未认款¥31,000\.00.*暂无到账记录/);
   await af('pay-result');await af('save-pay');assert.match(await text('#af-drawer'),/已收齐/);
   await go(detail);await ab('tab','收付明细');
@@ -112,18 +112,18 @@ async function run(browser){
   const created=new Set();
   for(const key of ['HF20261017003','HF20261017007']){
    const order='tour/air-order-detail.html?id='+key;
-   await go(order);await link('结算日志');await link('核对应结业务');await ab('create-settlement');
+   await go(order);await link('结算日志');await go(entry+'?order='+key);await ab('create-settlement');
    await p.locator('.ab-summary').waitFor();const original=new URL(p.url()).searchParams.get('id');assert.ok(original);created.add(original);
-   await go(order);await link('结算日志');await link('查看结算');await p.locator('.ab-summary').waitFor();
+   await go(order);await link('结算日志');await link(original);await p.locator('.ab-summary').waitFor();
    assert.equal(new URL(p.url()).searchParams.get('id'),original);
   }
   assert.equal(created.size,2);
   await go('tour/air-teams.html?group='+group);await click('[data-at=view][data-id="费用与结算"]');
   assert.match(await text('#air-teams'),/已接收/);assert.match(await text('#air-teams'),/81,000/);
   await go(entry+'?id=HFJS20261017010');assert.match(await text(),/已结后新增费用/);
-  await ab('supplement');await ab('create-supplement');assert.match(await text(),/调整前后核对/);
-  await p.reload();assert.match(await text(),/调整前后核对/);assert.deepEqual(errors,[]);
-  console.log('外部同客户两单合结 9,000，同号不同客户分开，散客从原订单各建一单并能续办，页面脚本错误为零');
+  await ab('second-settlement');assert.match(await text(),/二次结算金额/);
+  await p.reload();assert.match(await text(),/二次结算金额/);assert.deepEqual(errors,[]);
+  console.log('外部同客户两单合结 9,000，同号不同客户分开，两笔散客各建一单，回原订单查结算单号，页面脚本错误为零');
  }catch(e){console.error(p.url(),(await text('body')).slice(-390));throw e;}
  finally{await p.close();}
 }

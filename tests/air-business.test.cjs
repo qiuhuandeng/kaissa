@@ -15,8 +15,20 @@ test('申请人不得自审、异公司不得审核',()=>{const {d,s}=fresh();B.
 test('退回补充后重提同一单，保留意见且不重复确认',()=>{const {d,s}=fresh();B.submitSettlement(d,s,'ticket');B.review(d,'settlement',s.id,'退回','缺采购依据附件','supervisor');assert.equal(s.state,'退回补充');settle(d,s);assert.equal(d.settlements.filter(x=>x.id===s.id).length,1);assert.equal(s.versions.length,1);assert.match(s.history.map(x=>x.text).join(' '),/缺采购依据附件/);});
 test('无审批意见不能通过，票务不能伪做审批',()=>{const {d,s}=fresh();B.submitSettlement(d,s,'ticket');assert.throws(()=>B.review(d,'settlement',s.id,'通过','','supervisor'),/填写审批意见/);assert.throws(()=>B.review(d,'settlement',s.id,'通过','已核','ticket'),/不是本审批节点/);});
 test('已结算金额锁定，普通保存不能覆盖版本',()=>{const {d,s}=fresh();settle(d,s);const before=JSON.stringify(s.versions);assert.throws(()=>B.saveSettlement(d,s,{lines:[]},'ticket'),/不能直接修改/);assert.equal(JSON.stringify(s.versions),before);});
-test('解锁退回不得编辑，已批准只修改授权字段',()=>{const {d,s}=fresh();settle(d,s);B.requestUnlock(s,['cost'],'采购金额更正','ticket');B.review(d,'unlock',s.id,'退回','依据不足','finance');assert.throws(()=>B.startRevision(s,'ticket'),/已批准/);B.requestUnlock(s,['cost'],'补充确认单','ticket');B.review(d,'unlock',s.id,'通过','允许成本更正','finance');B.startRevision(s,'ticket');const u=B.copy(s);u.lines[0].sale=1;assert.throws(()=>B.saveSettlement(d,s,u,'ticket'),/批准范围/);u.lines[0].sale=s.lines[0].sale;u.lines[0].cost=40400;B.saveSettlement(d,s,u,'ticket');settle(d,s);assert.equal(s.versions.length,2);assert.equal(s.versions[0].totals.profit,1000);assert.equal(s.versions[1].totals.profit,600);assert.equal(s.sentVersion,1);assert.equal(s.delivery.state,'供票价未变，无需推送');});
-test('已关账或已推凭证不可解锁',()=>{for(const k of ['closed','pushed']){const {d,s}=fresh();settle(d,s);s[k]=true;assert.throws(()=>B.requestUnlock(s,['cost'],'修改','ticket'),/补充调整/);}});
+test('已结算单据不能申请解锁，未发生增减时不增加空单',()=>{
+ const {d,s}=fresh();settle(d,s);const before=B.copy(s),count=d.settlements.length;
+ assert.equal(B.requestUnlock,undefined);assert.equal(B.startRevision,undefined);
+ assert.throws(()=>B.review(d,'unlock',s.id,'通过','批准','finance'),/停用/);
+ assert.throws(()=>B.saveSettlement(d,s,s,'ticket'),/不能直接修改/);
+ assert.throws(()=>B.startSecondSettlement(d,s,'ticket'),/暂无二次结算差额/);
+ assert.deepEqual(s,before);assert.equal(d.settlements.length,count);
+});
+test('二次结算沿用已生效差额，不能直接把差额改成原单金额',()=>{
+ const {d,c}=fresh();business(d,c);const s=d.settlements.find(x=>x.id==='HFJS20261017002');
+ const n=B.startSecondSettlement(d,s,'ticket'),u=B.copy(n);u.lines[0].sale=s.lines[0].sale;
+ assert.throws(()=>B.saveSettlement(d,n,u,'ticket'),/不能改写来源或金额/);
+ assert.equal(n.lines[0].sale,c.saleDelta);assert.equal(n.lines[0].cost,c.costDelta);
+});
 test('未审批补收不影响金额，航服承担不自动改客户价',()=>{const {d,s}=fresh(),c=change(d);assert.equal(B.effect(d,d.orders[0]).cost,40000);approve(d,c);business(d,c);assert.equal(B.effect(d,d.orders[0]).sale,40500);assert.equal(B.effect(d,d.orders[0]).cost,40400);assert.throws(()=>B.submitSettlement(d,s,'ticket'),/刷新核单/);B.refreshSettlement(d,s,'ticket');assert.equal(B.total(s.lines).profit,600);B.refreshSettlement(d,s,'ticket');assert.equal(B.total(s.lines).profit,600);});
 test('航服承担补收不能填客户补收',()=>{const {d}=fresh();assert.throws(()=>change(d,0,{saleDelta:400}),/客户增减必须为0/);});
 test('缺原因规则依据、未知原票均不可提交',()=>{const {d}=fresh();assert.throws(()=>change(d,0,{rule:'',scope:['other|L1']}),/依据|有效原票/);});
@@ -41,10 +53,23 @@ test('旧加员结果可按新增乘客复查并继续办理，不误改原乘�
  const {d}=fresh(),o=d.orders[0],c=change(d,0,{type:'加员',date:'2026-10-20',flight:'CA933',newName:'陈晨',newDoc:'DEMOADD01',saleDelta:1000,costDelta:800,bearer:'客户'});approve(d,c);delete c.addition;c.results=[{key:c.scope[0],oldTicket:o.tickets[0].ticket,newTicket:'',state:'未办理',ref:''}];
  const raw=JSON.stringify(d);global.sessionStorage={getItem:()=>raw};try{const loaded=B.load(),current=loaded.changes.find(x=>x.id===c.id);assert.notEqual(current.results[0].key,current.scope[0]);assert.equal(current.results[0].basisTicket,o.tickets[0].ticket);B.recordBusiness(loaded,current,[{key:current.results[0].key,state:'成功',newTicket:'9997000000097',ref:'加员回执'}],'superadmin');assert.equal(B.additionRecords(loaded,loaded.orders[0])[0].person.name,'陈晨');assert.equal(B.currentTicket(loaded,loaded.orders[0],loaded.orders[0].tickets[0]).ticket,o.tickets[0].ticket);}finally{delete global.sessionStorage;}
 });
-test('已关账结算的补充调整只记增减，原版本保持',()=>{const {d}=fresh(),s=d.settlements.find(x=>x.closed),before=JSON.stringify(s.versions),c=change(d,3);approve(d,c);business(d,c);const n=B.createSupplement(d,s,[c.id],'ticket');assert.equal(B.total(n.lines).cost,400);assert.equal(B.total(n.lines).sale,0);settle(d,n);assert.equal(JSON.stringify(s.versions),before);assert.equal(n.parent,s.id);assert.throws(()=>B.createSupplement(d,s,[c.id],'ticket'),/重复调整/);});
+test('已关账单据二次结算只记增减，原版本保持',()=>{const {d}=fresh(),s=d.settlements.find(x=>x.closed),before=JSON.stringify(s.versions),c=change(d,3);approve(d,c);business(d,c);const n=B.createSupplement(d,s,[c.id],'ticket');assert.equal(B.total(n.lines).cost,400);assert.equal(B.total(n.lines).sale,0);settle(d,n);assert.equal(JSON.stringify(s.versions),before);assert.equal(n.parent,s.id);assert.throws(()=>B.createSupplement(d,s,[c.id],'ticket'),/重复结算/);});
 test('不属于本结算或未生效变更不能补充调整',()=>{const {d}=fresh(),s=d.settlements.find(x=>x.closed),c=change(d,0);assert.throws(()=>B.createSupplement(d,s,[c.id],'ticket'),/本结算的已生效/);});
 test('撤回恢复草稿，财务不能核单修改、其他公司不可看',()=>{const {d,s}=fresh();B.submitSettlement(d,s,'ticket');B.cancel(s,'ticket',true);assert.equal(s.state,'草稿');assert.throws(()=>B.saveSettlement(d,s,s,'finance'),/岗位/);assert.throws(()=>B.access(s,'other'),/公司范围/);});
-test('解锁修订提交后也必须锁定，不能二次提交或边审边改',()=>{const {d,s}=fresh();settle(d,s);B.requestUnlock(s,['cost'],'复核','ticket');B.review(d,'unlock',s.id,'通过','限定成本','finance');B.startRevision(s,'ticket');assert.equal(s.state,'草稿');B.submitSettlement(d,s,'ticket');assert.throws(()=>B.saveSettlement(d,s,s,'ticket'),/不能直接修改/);assert.throws(()=>B.submitSettlement(d,s,'ticket'),/当前状态/);assert.throws(()=>B.cancel(s,'ticket'),/先撤回/);B.cancel(s,'ticket',true);B.cancel(s,'ticket');assert.equal(s.state,'已结算');assert.equal(s.versions.length,1);});
+test('二次结算退回续办，撤回后作废不覆盖原单且允许重新结算',()=>{
+ const {d,c}=fresh();business(d,c);const s=d.settlements.find(x=>x.id==='HFJS20261017002');
+ const before=B.copy(s),n=B.startSecondSettlement(d,s,'ticket');
+ assert.equal(B.startSecondSettlement(d,s,'ticket'),n);
+ B.submitSettlement(d,n,'ticket');
+ assert.throws(()=>B.startSecondSettlement(d,s,'ticket'),/不能重复/);
+ assert.throws(()=>B.saveSettlement(d,n,n,'ticket'),/不能直接修改/);
+ assert.throws(()=>B.submitSettlement(d,n,'ticket'),/当前状态/);
+ B.review(d,'settlement',n.id,'退回','核对回执','supervisor');
+ assert.equal(B.startSecondSettlement(d,s,'ticket'),n);
+ B.submitSettlement(d,n,'ticket');B.cancel(n,'ticket',true);B.cancel(n,'ticket');
+ const next=B.startSecondSettlement(d,s,'ticket');assert.notEqual(next.id,n.id);
+ settle(d,next);assert.deepEqual(s,before);assert.throws(()=>B.startSecondSettlement(d,s,'ticket'),/暂无二次结算差额/);
+});
 test('补充调整前后销售和成本分别相加，负毛利可以复算',()=>{const {d,c}=fresh();business(d,c);const s=d.settlements.find(s=>s.id==='HFJS20261017002'),n=B.createSupplement(d,s,[c.id],'ticket'),t=B.adjustmentTotals(d,n);assert.equal(t.before.sale,8100);assert.equal(t.after.sale,500);assert.equal(t.after.cost,800);assert.equal(t.after.profit,-300);});
 test('改签须真实日历日期及有效航段，不能同机场',()=>{const {d}=fresh();assert.throws(()=>change(d,0,{type:'改签',flight:'CA933',date:'2026-02-31'}),/有效日期/);assert.throws(()=>change(d,0,{type:'改签',flight:'CA933',date:'2026-10-20',from:'PEK',to:'PEK'}),/出发到达机场/);});
 test('未收未付的减价只冲应收应付，不伪造退款现金',()=>{const {d}=fresh(),o=d.orders[0];o.received=0;o.paid=0;const c=change(d,0,{type:'退票',saleDelta:-7600,costDelta:-7200,bearer:'客户'});approve(d,c);business(d,c);assert.equal(c.customer.amount,0);assert.equal(c.supplier.amount,0);assert.equal(c.customer.state,'不涉及');assert.equal(c.state,'已完成');assert.equal(B.effect(d,o).received,0);assert.equal(B.effect(d,o).paid,0);});

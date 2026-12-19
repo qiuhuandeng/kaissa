@@ -27,10 +27,10 @@
   }
   async function read(file,mode='日报'){const grid=await readGrid(file);
     if(mode==='票号回填'){
-      const F=root.AirImportFlow,names=grid[0].map(s=>String(s||'').trim());
-      const missing=['乘客姓名','航班号','出行日期','票号','订座编号','航司订单号','出票日期'].filter(h=>!names.includes(h));
+      const {tickets,missing,trades}=root.AirImportFlow.splitFile(grid);
       if(missing.length)throw Error('票号回填模板缺少列：'+missing.join('、'));
-      return grid.slice(1).map((cells,i)=>{const r={sourceRow:i+2,type:'出票'};F.refillFields.forEach((f,k)=>{let v=String(cells[names.indexOf(F.refillHeaders[k])]??'').trim();if(['date','issuedDate','expiry'].includes(f)&&/^\d{5}(\.0+)?$/.test(v))v=new Date(Date.UTC(1899,11,30)+Number(v)*86400000).toISOString().slice(0,10);r[f]=v;});return r;}).filter(r=>F.refillFields.some(f=>r[f]!==''));
+      if(trades.length)Object.defineProperty(tickets,'tradeFile',{value:trades});
+      return tickets;
     }
     const aliases={'PNR':'订座编号','舱位':'订座舱位代码','支付方式':'原支付方式','结算客户单位':'结算客户','护照有效期':'证件有效期'};const mapping=root.AirClose?.load().mappings.find(x=>x.id==='BSP');const names=grid[0].map(s=>{const name=String(s||'').trim(),index=mapping?.columns.indexOf(name);const mapped=index>=0?mapping.fields[index]:name;return aliases[mapped]||mapped;});if(new Set(names).size!==names.length)throw Error('映射后存在重复表头');const required=['交易类型','票号','乘客姓名','出行日期','航班号','出发机场','到达机场','票价','税费','采购结算额'];
     const missing=required.filter(h=>!names.includes(h));if(missing.length)throw Error('模板缺少列：'+missing.join('、'));

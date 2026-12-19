@@ -210,7 +210,7 @@
   function openSubmitModal() {
     if (window.ProductContractConfig && !window.ProductContractConfig.validate()) { showToast("请核对合同模板选择及产品服务资料"); return; }
     var modal = $('.route-submit-modal');
-    function finish() { persistResourceTemplates(); saveCruiseCustomerPolicy(); saveCruiseProduct(); if (modal) modal.classList.add('show'); formDirty = false; }
+    function finish() { if(window.saveCustomerSales?.(true)===false)return;persistResourceTemplates(); saveCruiseCustomerPolicy(); saveCruiseProduct(); if (modal) modal.classList.add('show'); formDirty = false; }
     if (isSupplierRoute) {
       var confirmed = document.getElementById('supplierCopyrightConfirmed');
       var owner = document.getElementById('imageOwner');
@@ -234,7 +234,7 @@
 
   function saveDraft() {
     formDirty = false;
-    var savedTemplates = persistResourceTemplates();
+    window.saveCustomerSales?.(false);var savedTemplates = persistResourceTemplates();
     saveCruiseCustomerPolicy();
     saveCruiseProduct();
     showToast(savedTemplates.length ? '草稿已保存，资源模板草稿已记录' : '草稿已保存');

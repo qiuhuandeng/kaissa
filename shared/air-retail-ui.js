@@ -67,9 +67,9 @@ window.createAirRetailViews=function({R,M,DV,field,section,facts,amount,line,esc
     const advance=F.advanceAccounts(db).find(a=>a.id===F.advanceKey(r)&&a.available>0);
     const apply=F.collectible(r)&&F.due(db,r)>0&&!o.retailSource;
     return '<div class="ar-action">'+(apply?button('申请收款','collect-order',o.id,true):'')+
-      '<a class="ao-link" href="../finance/air-funds.html?order='+encodeURIComponent(o.id)+'">查看资金记录</a>'+
+
       (f.total!==null&&f.paid>f.total?line('实收超出应收 '+amount(F.round(f.paid-f.total),o.currency)+'，请核对原款'):'')+
-      (advance?'<a class="ao-link" href="../finance/air-funds.html?advance='+encodeURIComponent(advance.id)+'">可用预收 '+esc(amount(advance.available,o.currency))+'</a>':'')+
+      (advance?line('可用预收 '+amount(advance.available,o.currency),true):'')+
       line(o.retailSource?'内部委托按约定结算':f.credit.allowed?'已满足票前款项条件':f.credit.reasons.join('、'),true)+'</div>';
   }
   function check(o,drawer=false){

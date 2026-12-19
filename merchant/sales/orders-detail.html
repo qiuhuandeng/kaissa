@@ -36,7 +36,7 @@
 <script src="../../shared/cruise-aftersales-model.js"></script>
 <link rel="stylesheet" href="../../shared/air-documents.css?v=20261024-docs-step3"></head>
 <body>
-  <script src="../../shared/nav-merchant.js"></script>
+  <script src="../../shared/member-marketing-model.js"></script><script src="../../shared/customer-policy.js"></script><script src="../../shared/sales-member-checkout.js"></script><script src="../../shared/nav-merchant.js"></script>
 
   <main class="order-detail-page order-detail-v2">
     <section class="page-workbar">
@@ -1138,6 +1138,7 @@
           ['收入确认承接', profile.revenueMode],
           ['成本承接方向', profile.purchaseEntity + ' / 履约成本确认'],
           ['优惠承担', basis.discount > 0 ? moneyText(basis.discount) : '无优惠减免'],
+          ...(config.customerQuote?[[config.customerQuote.customerGroup+' / '+config.customerQuote.salesChannel,moneyText(config.customerQuote.settlement),'渠道结算价',config.customerQuote.enterpriseName||'—',config.customerQuote.external||'本单适用报价']]:[]),
           ['客户待收', moneyText(basis.pending)],
           ['后续处理', '订单确认自动生成应收，变更走业务审批；财务复核到账与认款']
         ];
@@ -1323,6 +1324,7 @@
         config.receivableCurrency = order.receivableCurrency || config.receivableCurrency || params.get('currency') || 'CNY';
         config.amount = [amountText, receivedText, pendingText];
         config.discountCarry = carryText;
+        if(order.customerQuote){const q=order.customerQuote;config.customerQuote=q;}
         config.discountUsages = order.discountUsages || (order.salesSnapshot && order.salesSnapshot.discountUsages) || config.discountUsages || [];
         config.money = [
           ['应收', amountText, 'amount-red'],
@@ -1586,6 +1588,7 @@
         const issues = orderActionIssues(action, quantity, reasonSelect && reasonSelect.value);
         if (issues.length) { window.alert(issues.join('；')); return false; }
         const now = new Date().toLocaleString('zh-CN', { hour12: false });
+        if(['转确认','释放'].includes(action))try{SalesMemberCheckout.settle(config.orderNo,action==='转确认')}catch(e){window.alert(e.message);return false;}
         if (action === '转确认') {
           config.orderStatus = ['已确认', 'tag tag-green'];
           orderConditions.occupation = '已确认';

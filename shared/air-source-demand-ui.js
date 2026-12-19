@@ -65,7 +65,7 @@ function openReview(id,role,onSave){
   form=section('原票办理','<div class="as-grid"><label class="as-field">办理乘客<select id="as-original-person">'+persons.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('')+'</select></label><label class="as-field">办理类型<select id="as-change-type"><option>改签</option><option>退票</option><option>资料更正</option></select></label></div>');actions+=button('办理原票变更','change',true);
  }
  const path=location.pathname.includes('/sales/')?'../tour/':'';
- if(o.sourceConditionsPending)form+=section('待确认内容',facts([['供应及机位','按本次日期、人数重新核对；原机位引用已解除'],['供票报价','本单原报价保留，复核仅确认沿用原价']])+(['草稿','待确认'].includes(o.state)?'<a class="btn btn-secondary" href="'+path+'air-order-edit.html?id='+encodeURIComponent(o.id)+'&role='+role+'">补齐供票资料</a>':''));
+ if(o.sourceConditionsPending)form+=section('待确认内容',facts([['供应及机位','按本次日期、人数重新核对；原机位引用已解除'],['供票报价','本单原报价保留，复核仅确认沿用原价']])+(!location.pathname.endsWith('/air-order-detail.html')&&['草稿','待确认'].includes(o.state)?'<a class="btn btn-secondary" href="'+path+'air-order-edit.html?id='+encodeURIComponent(o.id)+'&role='+role+'">补齐供票资料</a>':''));
  if(actions&&d.state!=='待退改办理')form+=field('处理意见 / 依据','opinion','按本次来源资料核对（演示）');
  const changes=window.AirBusiness?.load().changes.filter(c=>c.orderId===o.id&&c.sourceDemand?.id===d.id&&c.sourceDemand.version===d.version)||[];
  if(changes.length)form+=section('原票办理结果',changes.map(c=>'<a class="link-primary" href="'+path+'air-changes.html?id='+encodeURIComponent(c.id)+'">'+esc(c.id+' · '+c.type)+'</a>'+facts([['业务结果',c.effective?'已办理':c.state],['客户款项',c.customer?.state||'待办理'],['供应商款项',c.supplier?.state||'待办理']])).join(''));

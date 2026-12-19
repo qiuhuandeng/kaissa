@@ -35,7 +35,7 @@ async function run(browser){
   }
  };
  async function approve(kind,key,reject=false){
-  await click('a[href*="approvals.html?business=air"][href*="'+key+'"]');
+  await go('approval/approvals.html?business=air&kind='+kind+'&id='+key);
   await ab('decision',kind+'|'+key+'|'+(reject?'退回':'通过'));
   if(!reject){
    await ab('review',kind+'|'+key);
@@ -79,12 +79,11 @@ async function run(browser){
   await approve('change',c.id);
   return c.id;
  }
- async function supplement(cid,sale,cost,send=true){
-  await go(settlement+original);await ab('supplement');
-  assert.equal(await p.locator('[name=supplement-change]:checked').count(),1);
-  assert.equal(await p.locator('[name=supplement-change]').inputValue(),cid);
-  await ab('create-supplement');
+ async function secondSettlement(cid,sale,cost,send=true){
+  await go(settlement+original);await ab('second-settlement');
   const key=new URL(p.url()).searchParams.get('id');
+  const draft=(await db()).settlements.find(x=>x.id===key);
+  assert.equal(draft.parent,original);assert.deepEqual(draft.lines.map(l=>l.changeIds),[[cid]]);
   await ab('submit-settlement');
   await approve('settlement',key);
   const s=(await db()).settlements.find(x=>x.id===key),adj=s.versions.at(-1).adjustment;
@@ -110,7 +109,7 @@ async function run(browser){
   const c=await business(upgrade,'成功',true);
   assert.ok(c.effective&&c.state==='处理中'&&c.customer.state==='未登记'&&c.supplier.state==='未登记');
   assert.notEqual(c.results[0].newTicket,c.results[0].oldTicket);
-  await supplement(upgrade,82500,81200);
+  await secondSettlement(upgrade,82500,81200);
   console.log('PASS 计调申请升舱，航服核价，退回重提，两级审批换开，收付未完成，首笔调整推送后接收 82,500');
   const refund=await request('退票');
   assert.equal((await entry(refund)).originals[0].ticket,c.results[0].newTicket);
@@ -120,16 +119,16 @@ async function run(browser){
   assert.equal(r.results[0].attempts[0].request,r.results[0].attempts[1].request);
   assert.ok(r.effective&&r.customer.amount===-1000&&r.supplier.amount===-800);
   await shot('02-refund-pending','#ab-drawer-body .ab-actions');
-  await supplement(refund,81500,80400);
+  await secondSettlement(refund,81500,80400);
   console.log('PASS 换开后按新票退，未知查原请求，退款未清，销售减 1,000 采购减 800');
-  const adm=await create('ADM',team);await business(adm);await supplement(adm,81500,80800,false);
+  const adm=await create('ADM',team);await business(adm);await secondSettlement(adm,81500,80800,false);
   await go(settlement+original);await ab('tab','结算记录');
   const totals=await p.evaluate(id=>{const d=AirBusiness.load();return AirBusiness.familyTotals(d,d.settlements.find(x=>x.id===id));},original);
   assert.equal(totals.family.length,4);assert.equal(totals.totals.profit,700);
   assert.equal(totals.family[0].versions[0].totals.sale,81000);
   assert.equal(totals.family.find(x=>x.lines[0].changeIds.includes(upgrade)).versions[0].adjustment.after.sale,82500);
-  await fit();await shot('04-three-adjustments','section:has(h2:text-is("原结算与已审调整"))');
-  console.log('PASS 自担 ADM 400 不推送，累计 81,500 / 80,800 / 700，历史原值和三次调整不变');
+  await fit();await shot('04-three-adjustments','section:has(h2:text-is("原结算与二次结算"))');
+  console.log('PASS 自担 ADM 400 不推送，累计 81,500 / 80,800 / 700，原结算及三份二次结算记录不变');
   const pre='HF12-P03',single='HF12-V01';
   await go('tour/air-orders.html');
   await p.locator('#ao-q').fill(pre);await ao('search');const reduce=async()=>{
@@ -161,7 +160,7 @@ async function run(browser){
   assert.equal(await p.locator('#ab-drawer-body a[href*="air-bills"]').count(),0);
   await fit();await shot('06-void-confirmed','#ab-drawer-body .ab-actions');
   const funds='finance/air-funds.html?change='+vid;
-  await click('#ab-drawer-footer a[href*="air-funds"]');await af('cf-start',vid+'|customer');
+  assert.equal(await p.locator('#ab-drawer-footer a[href*="air-funds"]').count(),0);await go(funds);await af('cf-start',vid+'|customer');
   assert.equal(await p.locator('[name=original]').inputValue(),'HFSK12-01');
   await af('cf-save',vid+'|customer');
   const rid=await p.evaluate(i=>AirFunds.load().refunds.find(r=>r.changeId===i).id,vid);

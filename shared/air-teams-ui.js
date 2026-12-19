@@ -22,11 +22,11 @@
  const tabs=(items,active,action)=>`<div class="tab-bar at-tab">${items.map(([name,count])=>`<button type="button" class="tab-item ${active===name?'active':''}" data-at="${action}" data-id="${name}">${name}${count==null?'':'<span class="tab-count">'+count+'</span>'}</button>`).join('')}</div>`;
  const set=(key,value)=>value?q.set(key,value):q.delete(key);
  const state=()=>history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));
- const orderUrl=(o,tab='',issue=false)=>'air-order-detail.html?'+new URLSearchParams({id:o.id,teamBack:q.toString(),tab,teamAction:issue?'issue':''});
- const saleUrl=s=>'../sales/orders-detail.html?orderNo='+u(s);
+ const orderUrl=o=>'air-order-detail.html?'+new URLSearchParams({id:o.id,teamBack:q.toString()});
+ const saleUrl=s=>'../sales/orders-detail.html?orderNo='+u(s)+'&fromAir=1';
  const sale=s=>g.internal&&s?href(s,saleUrl(s)):E(s||'—');
- const ledger=s=>'../finance/air-settlement.html'+(s?'?id='+u(s.id):'');
- const original=(o,label=o.id,tab='',issue=false)=>o.archive?href(label,ledger(g.settlements.find(s=>s.lines.some(l=>l.orderId===o.id)))):href(label,orderUrl(o,tab,issue));
+ const ledger=s=>'../finance/air-settlement.html?id='+u(s.id);
+ const original=o=>!o.archive&&data.orders.some(x=>x.id===o.id)?href(o.id,orderUrl(o)):E(o.id);
  let data,clients,inventory,db,close,all,g,view,rows,file,version,files;
  let batches=[],review=null,importing=null;
  const operators=()=>[...new Set([g.operator,'孙丽','王芳','陈红'])];
@@ -65,12 +65,12 @@
    const term=(q.get('q')||'').toLowerCase(),type=q.get('type'),owner=q.get('operator'),filter=q.get('filter')||'全部';
    const filtered=all.filter(x=>(!type||type===(x.internal?'内部':'外部'))&&(!owner||x.operator===owner)&&
      [x.no,x.customer,x.productName,x.department,...x.history.flatMap(h=>[h.oldNo,h.newNo]),...x.sources.map(s=>s.orderNo),...x.roster.flatMap(p=>[p.p.name,p.source,...p.legs.map(y=>y.t.ticket)]),...x.orders.flatMap(o=>[o.id,...(o.previousGroups||[])])].join(' ').toLowerCase().includes(term));
-   const filters={'全部':()=>true,'草稿':x=>x.drafts.length,'待建单':x=>x.status!=='已转出'&&(!x.orders.length||T.available(x).length>0),'名单待核':x=>x.newRoster,'临近截止':x=>x.deadline&&x.deadline.slice(0,10)<=I.addDays(day,2),'未完航段':x=>x.missing,'票号待查':x=>x.waiting,'未提结算':x=>x.unsubmitted,'全程已出':x=>x.status==='全程已出'};
+   const filters={'全部':()=>true,'草稿':x=>x.drafts.length,'待建单':x=>x.status!=='已转出'&&(!x.orders.length||T.available(x).length>0),'名单待核':x=>x.newRoster,'临近截止':x=>x.deadline&&x.deadline.slice(0,10)<=I.addDays(day,2),'未完航段':x=>x.missing||x.unassigned||x.planned,'票号待查':x=>x.waiting,'未提结算':x=>x.unsubmitted,'全程已出':x=>x.status==='全程已出'};
    const records=filtered.filter(filters[filter]||filters.全部);
    const search=`<div class="filter-card"><input name="q" aria-label="搜索团队" placeholder="团号、客户、旅客、销售单、订单或票号" value="${E(q.get('q'))}">${select('type','团队类型',[['','全部团队'],['内部','内部团队'],['外部','外部团队']],type)}${select('operator','经办人',[['','全部经办'],...[...new Set(all.map(x=>x.operator))].map(n=>[n,n==='孙丽'?'本人 · 孙丽':n])],owner)}${btn('搜索','search')+btn('重置','reset')}</div>`;
    const results=table(['团号 / 产品','结算客户 / 部门','出发 / 回团','最近截止','认领','名单','全程已出','未完航段','经办','供票进度','操作'],records.map(x=>[
      line(x.no||'待核归属',x.productName),line(x.customer||'客户待核',x.internal?x.department:x.customerType+' · '+x.currency),line(x.start||'—',x.end),
-     x.deadline?line(x.dueType,x.deadline.replace('T',' ')):'—',x.claimed||'—',x.roster.length,x.roster.length?x.issued+'/'+x.roster.length:'—',x.missing||'—',E(x.operator),
+     x.deadline?line(x.deadlineConflict?'期限待核':x.dueType,x.deadline.replace('T',' ')):'—',x.claimed|| (x.quota?'已分 '+x.quota.allocated:'—'),x.roster.length,x.roster.length?x.issued+'/'+x.roster.length:'—',progressText(x,'<br>'),E(x.operator),
      `<span class="tag ${x.status==='全程已出'?'tag-green':x.status==='出票中'?'tag-blue':'tag-gray'}">${x.status}</span>`,
      link('详情','open',x.key)
    ]),'没有符合条件的团队',true);
@@ -78,19 +78,26 @@
  }
  function detail(){
    const t=g.total,extras=g.history.map(x=>[x.time,x.orderId?x.to===g.key?'转入':'转出':'改号',x.oldNo+' → '+x.newNo,x.orderId,x.reason].map(E).join(' · '));
-   const stats=[['认领 / 剩余',g.claimed?g.claimed+' / '+g.room:'—'],['全程已出',g.issued+' / '+g.roster.length],['未完航段',g.missing+' 段'],['收入',cash(t.sale)],['成本',cash(t.cost)],['业务毛利',cash(t.profit)],['实收 / 未收',cash(t.received)+' / '+cash(g.receivable)],['实付 / 未付',cash(t.paid)+' / '+cash(g.payable)]];
+   const stats=[[g.quota?'已分配 / 可用':'认领 / 可用',g.quota?g.quota.allocated+' / '+g.quota.available:g.claimed?g.claimed+' / '+g.room:'—'],['全程已出',g.issued+' / '+g.roster.length],['未完航段',progressText(g)],['收入',cash(t.sale)],['成本',cash(t.cost)],['业务毛利',cash(t.profit)],['实收 / 未收',cash(t.received)+' / '+cash(g.receivable)],['实付 / 未付',cash(t.paid)+' / '+cash(g.payable)]];
    const canMove=g.no&&g.status!=='已转出'&&!g.orders.some(o=>o.archive);
    const area=[roster,demand,orders,fees,money][views.indexOf(view)]();
    return `<header class="at-card"><div class="at-line">${link('返回','back')}<h1>${E(g.no||'待核归属')}　${E(g.productName)}</h1><span class="tag tag-blue">${g.status}</span>${canMove?btn('改号 / 转团','move'):''}</div>
-     <div class="at-meta">${[g.internal?'内部供票':'外部团队',g.company+' → '+g.customer,g.currency,g.department,[g.start,g.end].filter(Boolean).join(' 至 '),'经办 '+g.operator,g.deadline&&g.dueType+'截止 '+g.deadline.replace('T',' ')].filter(Boolean).map(E).join('　·　')}</div>
+     <div class="at-meta">${[g.internal?'内部供票':'外部团队',g.company+' → '+g.customer,g.currency,g.department,[g.start,g.end].filter(Boolean).join(' 至 '),'经办 '+g.operator,g.deadline&&g.dueType+'截止 '+g.deadline.replace('T',' ')+(g.deadlineConflict?' · 晚于首程，适用航段待核':'')].filter(Boolean).map(E).join('　·　')}</div>
      ${g.drafts.length?`<div class="at-meta">草稿 ${g.drafts.length} 单，金额未计入汇总</div>`:''}
      <dl class="at-stats">${stats.map(([k,v])=>`<div><dt>${k}</dt><dd>${E(v)}</dd></div>`).join('')}</dl>
      ${extras.length?`<details class="at-history"><summary>团号变更记录（${extras.length}）</summary>${extras.join('<br>')}</details>`:''}</header>
      <section class="ab-surface">${tabs(views.map(n=>[n]),view,'view')}<div class="at-body">${area}</div></section>`;
  }
+ function progressText(team,separator=' · '){
+   const items=[team.missing&&team.missing+' 段待出',team.unassigned&&team.unassigned+' 人待安排',team.planned&&'草稿 '+team.planned+' 段'].filter(Boolean);
+   return items.join(separator)||(team.roster.length?'0 段':'—');
+ }
  function demand(){
-   let out=heading('本团机位',href('机位管理','resource-procurement-inventory.html?kind=air'));
-   out+=table(['采购编号','往返航班','认领','占用','已出','剩余','交名单 / 出票截止'],g.claims.map(({r,a})=>[href(r.id,'resource-procurement-inventory.html?kind=air&contractNo='+u(r.id)),line(r.out,r.back),a.qty,a.occupied,a.issued,a.qty-a.occupied,line(r.rosterDue||'—',r.issueDue)]),'本团未认领机位');
+   let out=heading('本团机位');
+   if(g.quota){
+     const s=g.quota;
+     out+=table(['采购编号','往返航班','本团分配','订单占用','本团可用','公共余位'],[[E(s.id),line(s.flight,s.backFlight),s.allocated,s.occupied,s.available,s.publicAvailable??'—']]);
+   }else out+=table(['采购编号','往返航班','认领','占用','已出','剩余','交名单 / 出票截止'],g.claims.map(({r,a})=>[href(r.id,'resource-procurement-inventory.html?kind=air&contractNo='+u(r.id)),line(r.out,r.back),a.qty,a.occupied,a.issued,I.ended(r)||r.status!=='执行中'?'不可用':a.qty-a.occupied,line(r.rosterDue||'—',r.issueDue)]),'本团未认领机位');
    const used=g.orders.filter(o=>o.seat||o.seatRequest||o.legs.some(l=>l.flight));
    if(used.length)out+=heading('订单用位')+table(['机票订单','机位 / 采购依据','航班 / 日期','乘客','订单状态'],used.map(o=>[
      original(o),E(o.seat||o.seatRequest||'按原单采购'),o.legs.map(l=>line(l.flight||'—',l.date)).join(''),o.people.length,E(o.state)]));
@@ -134,11 +141,11 @@
      html+=table([g.internal?'来源销售单':'名单批次','版本','人数','依据与记录','名单状态','接收人 / 处理'],[...other,...done].map(s=>[
        sale(s.orderNo),'第 '+s.version+' 版',s.people.length+' 人',sourceLog(s),
        line(s.state,s.state==='已退回'?s.log.at(-1).basis:''),
-       s.state==='已接收'?E(s.log.at(-1)?.who||s.receiver||'—'):g.internal?href('回销售单修改',saleUrl(s.orderNo)):link('修正重交','revise',s.orderNo)
+       s.state==='已接收'?E(s.log.at(-1)?.who||s.receiver||'—'):g.internal?'待销售修正':link('修正重交','revise',s.orderNo)
      ]));
    }
    const pending=g.orders.filter(o=>(D.active(o)||o.roster?.pending)&&(!q.has('sale')||D.active(o)?.source.orderNo===q.get('sale')));
-   if(pending.length)html+=table(['供票单','当前版本','本次需求','处理'],pending.map(o=>[original(o),o.roster.sourceVersion,E(D.active(o)?.state||'名单更新'),original(o,'原单核对','名单出票')]));
+   if(pending.length)html+=table(['供票单','当前版本','本次需求'],pending.map(o=>[original(o),o.roster.sourceVersion,E(D.active(o)?.state||'名单更新')]));
    return html;
  }
 
@@ -173,9 +180,9 @@
  }
  function roster(){
    const active=g.roster.filter(x=>(!q.has('sale')||x.source===q.get('sale'))&&(!q.has('order')||x.orders.includes(q.get('order'))));
-   const visible=active.filter(x=>!q.has('gap')||!x.orders.length||x.missing.length);
+   const visible=active.filter(x=>!q.has('gap')||!x.orders.length||x.toArrange||x.missing.length||x.legs.some(y=>y.draft));
    const legs=new Map();
-   for(const x of active)for(const y of x.legs.filter(y=>!y.retired)){
+   for(const x of active)for(const y of x.legs.filter(y=>!y.retired&&!y.draft)){
      const k=[y.leg.date,y.leg.flight,y.leg.from,y.leg.to].join(' / ');
      if(!legs.has(k))legs.set(k,{l:y.leg,total:0,issued:0});
      const group=legs.get(k);group.total++;if(y.issued)group.issued++;
@@ -185,41 +192,36 @@
    let html=heading('来源与名单',actions);
    if(q.has('sale'))html+=`<div class="at-meta">来源销售单　${E(q.get('sale'))}　${link('查看全团','clear-sale')}</div>`;
    html+=sources();
-   if(g.repairs.length)html+=table(['机票订单','导入名单','待修正','办理'],g.repairs.map(({o,b})=>[
-     E(o.id),E(b.file),b.pending.length+' 行',resume(o)]));
-   if(!g.roster.length&&g.drafts.length&&!g.repairs.length)html+=table(['机票订单','状态','办理'],g.drafts.map(o=>[E(o.id),'草稿',resume(o)]));
+   if(g.repairs.length)html+=table(['机票订单','导入名单','待修正'],g.repairs.map(({o,b})=>[original(o),E(b.file),b.pending.length+' 行']));
+   if(!g.roster.length&&g.drafts.length&&!g.repairs.length)html+=table(['机票订单','状态'],g.drafts.map(o=>[original(o),'草稿']));
    if(legs.size)html+=table(['行程','航班 / 日期','航线','实际承运','已出 / 应出','未完'],[...legs.values()].map(({l,total,issued})=>[l.additional?'联运':'主段',line(l.flight,l.date),E(l.from+' → '+l.to),E(l.carrier),issued+' / '+total,total-issued||'—']));
    html+=heading('旅客与航段（'+visible.length+' 人）',btn(q.has('gap')?'全部旅客':'只看未齐','gap'));
-   html+=table(['旅客 / 证件','来源','始发地','航班 / 航段','票号 / 结果','机票订单','办理'],visible.map(x=>{
+   html+=table(['旅客 / 证件','来源','始发地','航班 / 航段','票号 / 结果','机票订单'],visible.map(x=>{
      const p=x.p,gaps=M.docGaps(p,{legs:x.legs.map(y=>y.leg)}),status=gaps.length?gaps.join('、'):p.docType+' · '+p.docNo;
-     const missing=x.missing.find(y=>y.t.state!=='结果待查'),order=g.orders.find(o=>o.id===(missing?.order||x.orders[0]));
-     const paths=x.legs.map(y=>E(y.leg.flight+'　'+y.leg.from+' → '+y.leg.to)).join('<br>');
-     const tickets=x.legs.map(y=>y.issued?E(y.t.ticket):`<span class="at-warn">${E(y.t.state)}</span>`).join('<br>');
-     const action=!order?(g.sources.some(s=>s.orderNo===x.source&&s.state!=='已接收')?'待核名单':'待建单'):missing&&['待出票','出票中'].includes(order.state)?original(order,'办理出票','名单出票',true):order.state==='草稿'&&!g.repairs.some(x=>x.o.id===order.id)?resume(order):original(order,'查看原单','名单出票');
-     return [line(p.name,status),g.internal?sale(x.source):E(p.sourceName||x.source||'订单录入'),E(p.origin||'—'),paths||'待分配',tickets||'—',x.orders.map(E).join('<br>')||'—',action];
+
+     const paths=x.legs.map(y=>E(y.leg.flight+'　'+y.leg.from+' → '+y.leg.to)).concat((x.toArrange||[]).map(l=>E(l.flight+' 待安排'))).join('<br>');
+     const tickets=x.legs.map(y=>y.draft?'草稿':y.issued?E(y.t.ticket):`<span class="at-warn">${E(y.t.state)}</span>`).join('<br>');
+     const orders=x.orders.map(id=>original(g.orders.find(o=>o.id===id)||{id,archive:true})).join('<br>');
+     return [line(p.name,status),g.internal?sale(x.source):E(p.sourceName||x.source||'订单录入'),E(p.origin||'—'),paths||'待分配',tickets||'—',orders||(g.sources.some(s=>s.orderNo===x.source&&s.state!=='已接收')?'待核名单':'待建单')];
    }),'当前没有待核对的旅客');
    return html;
  }
  function changes(){
-   return table(['退改单','机票订单','类型','调整收入','调整成本','状态','是否计入'],g.changes.map(x=>[href(x.id,'air-changes.html?id='+u(x.id)),E(x.orderId),E(x.type),cash(x.saleDelta),cash(x.costDelta),E(x.state),x.effective?'已生效':'未计入']),'暂无退改及费用调整');
+   return table(['退改单','机票订单','类型','调整收入','调整成本','状态','是否计入'],g.changes.map(x=>[href(x.id,'air-changes.html?id='+u(x.id)),original(g.orders.find(o=>o.id===x.orderId)||{id:x.orderId,archive:true}),E(x.type),cash(x.saleDelta),cash(x.costDelta),E(x.state),x.effective?'已生效':'未计入']),'暂无退改及费用调整');
  }
- function resume(o){
-   return !o.archive&&['草稿','待确认'].includes(o.state)&&!o.teamIntake
-     ?href(o.state==='草稿'?'继续编辑':'编辑名单','air-order-edit.html?'+new URLSearchParams({id:o.id,teamBack:q.toString(),step:'people'}))
-     :original(o,'查看原单','名单出票');
- }
+
  function orders(){
-   let html=heading('机票订单')+table(['订单号','来源','人数','全程已出','未完航段','状态','办理'],g.orders.map(o=>{
+   let html=heading('机票订单')+table(['订单号','来源','人数','全程已出','未完航段','状态'],g.orders.map(o=>{
      const rows=g.roster.map(p=>p.legs.filter(y=>y.order===o.id&&!y.retired)).filter(r=>r.length);
      const count=rows.filter(r=>r.every(y=>y.issued)).length;
-     return [E(o.id),E(T.orderSources(o).join('、')||g.no),o.people.length,count,rows.flat().filter(y=>!y.issued).length,E(o.state),o.state==='草稿'?resume(o):original(o,o.archive?'查看结算':'原单详情')];
+     return [original(o),E(T.orderSources(o).join('、')||g.no),o.people.length,count,rows.flat().filter(y=>!y.issued).length,E(o.state)];
    }),'暂无机票订单');
-   if(g.changes.length)html+=heading('关联退改单')+table(['退改单','机票订单','类型','状态'],g.changes.map(x=>[href(x.id,'air-changes.html?id='+u(x.id)),E(x.orderId),E(x.type),E(x.state)]));
+   if(g.changes.length)html+=heading('关联退改单')+table(['退改单','机票订单','类型','状态'],g.changes.map(x=>[href(x.id,'air-changes.html?id='+u(x.id)),original(g.orders.find(o=>o.id===x.orderId)||{id:x.orderId,archive:true}),E(x.type),E(x.state)]));
    const changed=g.roster.flatMap(x=>x.legs.filter(y=>y.old?.ticket&&y.old.ticket!==y.t.ticket).map(y=>[E(x.p.name),E(y.leg.flight),E(y.old.ticket),E(y.t.ticket||y.t.state)]));
    return html+(changed.length?heading('换开前后票号')+table(['旅客','航班','原票','当前票号'],changed):'');
  }
  function fees(){
-   const lines=g.lines.map(l=>[original(l.o),cash(l.sale),cash(l.cost),cash(l.sale==null||l.cost==null?null:l.sale-l.cost),E(g.settlements.filter(s=>s.lines.some(x=>x.orderId===l.o.id)).map(s=>s.id).join('、')||'未提结算')]);
+   const lines=g.lines.map(l=>[original(l.o),cash(l.sale),cash(l.cost),cash(l.sale==null||l.cost==null?null:l.sale-l.cost),g.settlements.filter(s=>s.lines.some(x=>x.orderId===l.o.id)).map(s=>href(s.id,ledger(s))).join('、')||'未提结算']);
    const receiver=window.AirInternalCost,receipts=receiver.load();
    function delivery(s){
      if(!s.internal)return '—';
@@ -230,23 +232,21 @@
    }
    const approved=g.settlements.map(s=>{
      const version=s.versions.at(-1),t=version&&B.total(version.lines.filter(l=>g.orders.some(o=>o.id===l.orderId)));
-     return [href(s.id,ledger(s)),line(s.kind,s.period),E(s.state),version?'第 '+s.versions.length+' 版':'—',cash(t?.sale),cash(t?.cost),delivery(s)];
+     return [href(s.id,ledger(s)),line(s.parent?'二次结算':s.kind,s.period),E(s.state),version?'第 '+s.versions.length+' 版':'—',cash(t?.sale),cash(t?.cost),delivery(s)];
    });
-   const candidates=g.orders.filter(o=>o.state==='已出票'&&!g.settlements.some(s=>s.lines.some(x=>x.orderId===o.id)));
-   const originalSettlement=g.settlements.find(s=>s.kind!=='调整'&&s.state!=='已作废');
-   const action=originalSettlement?href('查看原结算',ledger(originalSettlement)):candidates.length?href('核对待结订单',ledger()+'?'+new URLSearchParams(candidates.map(x=>['teamOrder',x.id]))):href('业务结算',ledger());
-   return heading('当前业务金额',g.lines.length?action:'')+table(['机票订单','收入','成本','业务毛利','结算单'],lines,'尚无订单金额')+
+
+   return heading('当前业务金额')+table(['机票订单','收入','成本','业务毛利','结算单'],lines,'尚无订单金额')+
      heading('已审金额与结算记录')+table(['结算单','类型 / 期间','状态','已审版本','确认收入','确认成本','内部推送'],approved,'尚无结算记录')+
      heading('调整明细')+changes();
  }
  function money(){
-   const to=(title,path)=>href(title,'../finance/'+path);
+
    const rows=g.lines.filter(l=>!q.has('unpaid')||l.sale!==l.received||l.cost!==l.paid);
-   return heading('收付款',btn(q.has('unpaid')?'全部款项':'只看未清','unpaid')+to('收款与退款','air-funds.html')+to('付款与预付','air-funds.html?tab=付款办理&keyword='+u(g.no||g.orders[0]?.id||'')))+
-     table(['机票订单','结算客户 / 供应商','应收','已收','未收','应付','已付','未付','明细'],rows.map(l=>[
-       E(l.o.id),line(l.o.customer,l.o.supplier),cash(l.sale),cash(l.received),cash(l.sale==null||l.received==null?null:l.sale-l.received),cash(l.cost),line(cash(l.paid),(l.paymentRefs||[]).join('、')),cash(l.cost==null||l.paid==null?null:l.cost-l.paid),original(l.o,l.o.archive?'结算记录':'原单款项','收付款')]),'当前范围暂无款项')+
-     heading('票据与凭证',to('发票管理','finance-invoice.html?business=airclose&keyword='+u(g.no||g.orders[0]?.id||''))+to('凭证核对','finance-nc.html?business=airclose&keyword='+u(g.no||g.orders[0]?.id||'')))+
-     table(['机票订单','发票记录','凭证记录'],rows.map(l=>[E(l.o.id),...['invoices','vouchers'].map(k=>l[k].map(x=>line(x.no||x.id,x.state)).join('')||'暂无记录')]));
+   return heading('收付款',btn(q.has('unpaid')?'全部款项':'只看未清','unpaid'))+
+     table(['机票订单','结算客户 / 供应商','应收','已收','未收','应付','已付','未付'],rows.map(l=>[
+       original(l.o),line(l.o.customer,l.o.supplier),cash(l.sale),cash(l.received),cash(l.sale==null||l.received==null?null:l.sale-l.received),cash(l.cost),line(cash(l.paid),(l.paymentRefs||[]).join('、')),cash(l.cost==null||l.paid==null?null:l.cost-l.paid)]),'当前范围暂无款项')+
+     heading('票据与凭证')+
+     table(['机票订单','发票记录','凭证记录'],rows.map(l=>[original(l.o),...['invoices','vouchers'].map(k=>l[k].map(x=>line(x.no||x.id,x.state)).join('')||'暂无记录')]));
  }
  let trigger;
  function drawer(title,body,actions){
@@ -259,17 +259,32 @@
  }
  function hide(){const layer=$('#at-drawer');layer.classList.remove('show');layer.innerHTML='';layer.setAttribute('aria-hidden','true');trigger?.focus();}
  function get(name){return $('#at-drawer [name="'+name+'"]')?.value.trim();}
- function startOrder(o){
-   const key=Date.now().toString();
-   sessionStorage.setItem('air-team-draft-'+key,JSON.stringify(o));
-   const back=new URLSearchParams(q);
-   location.href='air-order-edit.html?'+new URLSearchParams({type:'team',teamDraft:key,teamBack:back.toString()});
+ function saveTeamDraft(ids,seat){
+   const fresh=M.load(),records=I.load();
+   const team=T.list(fresh,records).find(x=>x.key===g.key);
+   if(!team)throw Error('团队已变更，请重新核对');
+   const o=T.draft(team,ids,seat,clients);
+   T.checkSeats(o,fresh.orders,records);
+   o.id='HF'+Date.now();
+   o.state='草稿';
+   o.editReason=o.priceBasis;
+   M.log(o,'保存团队订单草稿','superadmin',{basis:o.editReason});
+   fresh.orders.unshift(o);
+   if(!M.save(fresh))throw Error('本次草稿未保存，请检查浏览器会话空间');
+   set('view','关联订单');
+   reload();
+   const summary=document.createElement('p');
+   summary.className='at-meta';
+   summary.setAttribute('role','status');
+   summary.textContent='已保存草稿 '+o.id+' · '+o.people.length+' 人，可在机票订单列表继续编辑';
+   $('.at-body').prepend(summary);
  }
  function build(batch){
    const candidates=T.available(g).filter(x=>!q.has('sale')||x.source===q.get('sale'));
-   const allocations=g.claims.map(({r,a})=>[a.id,r.id+' · '+r.out+' · 可用 '+(a.qty-a.occupied)+' 席']);
-   const rows=candidates.map(x=>[`<input type="checkbox" name="traveler" aria-label="${E(x.p.name)}" value="${E(x.key)}"${!batch||x.source===batch?' checked':''}>`,E(x.p.name),E(x.source),E(x.p.docNo)]);
-   drawer('选择旅客建单',grid(field('本次使用机位','seat',allocations[0]?.[0]||'',[...allocations,['','待采购机位']]))+table(['本次','旅客','来源','证件'],rows),primary('进入团队建单','draft'));
+   const allocations=g.claims.filter(({r,a})=>r.status==='执行中'&&!I.ended(r)&&a.qty>a.occupied).map(({r,a})=>[a.id,r.id+' · '+r.out+' · 可用 '+(a.qty-a.occupied)+' 席']);
+   if(g.quota?.available)allocations.push([g.quota.id,g.quota.id+' · '+g.quota.flight+' · 本团可用 '+g.quota.available+' 席']);
+   const rows=candidates.map(x=>[`<input type="checkbox" name="traveler" aria-label="${E(x.p.name)}" value="${E(x.key)}"${!batch||x.source===batch?' checked':''}>`,line(x.p.name,x.toArrange?'仅 '+x.toArrange.map(l=>l.flight).join('、'):''),E(x.source),E(x.p.docNo)]);
+   drawer('选择旅客建单',grid(field('本次使用机位','seat',allocations.length===1&&(g.quota?.available??g.room)>=candidates.length?allocations[0][0]:'',[...allocations,['','待采购机位']]))+table(['本次','旅客','来源','证件'],rows),primary('保存订单草稿','draft'));
  }
  function adjust(){
    const options=[['','整团改号'],...g.orders.filter(o=>(o.teamIntake||!g.internal)&&['草稿','待确认'].includes(o.state)).map(o=>[o.id,'转出订单 '+o.id])];
@@ -393,7 +408,7 @@
      case 'build':return build();
      case 'draft':{
        const ids=[...root.querySelectorAll('[name="traveler"]:checked')].map(x=>x.value);
-       return startOrder(T.draft(g,ids,get('seat'),clients));
+       return saveTeamDraft(ids,get('seat'));
      }
      case 'export':version={};return exportView();
      case 'download':return download();

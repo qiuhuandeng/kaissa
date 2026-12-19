@@ -39,12 +39,38 @@ function rowIssues(c,r,orders,B,bd){const issues=[],o=orders.find(o=>o.id===r.or
 function confirm(db,c,orders,B,bd){const old=db.confirmations.find(x=>x.id===c.id);
  const duplicate=db.confirmations.find(x=>x.id!==c.id&&((x.company===c.company&&x.supplier===c.supplier&&x.number===c.number)||c.files.some(f=>!f.demo&&x.files.some(y=>y.hash===f.hash))));
  if(duplicate)return {record:duplicate,duplicate:true};
- c=copy(c);if(old?.rows.some(r=>r.confirmed)){for(const k of ['company','supplier','currency','number','files','recognition'])c[k]=copy(old[k]);for(const r of old.rows.filter(r=>r.confirmed))if(!c.rows.some(x=>x.id===r.id))c.rows.push(copy(r));}c.rows=c.rows.map(r=>{const prev=old?.rows.find(x=>x.id===r.id&&x.confirmed);if(prev)return copy(prev);const issues=rowIssues(c,r,orders,B,bd),ticket=M.ticketNo(r.ticket);
+ c=copy(c);if(old?.rows.some(r=>r.confirmed)){for(const k of ['company','supplier','currency','number','files','recognition'])c[k]=copy(old[k]);c.settlementUse=old.settlementUse||'另行对账';for(const r of old.rows.filter(r=>r.confirmed))if(!c.rows.some(x=>x.id===r.id))c.rows.push(copy(r));}c.rows=c.rows.map(r=>{const prev=old?.rows.find(x=>x.id===r.id&&x.confirmed);if(prev)return copy(prev);const issues=rowIssues(c,r,orders,B,bd),ticket=M.ticketNo(r.ticket);
   if(db.confirmations.some(x=>x.id!==c.id&&x.rows.some(y=>y.confirmed&&M.ticketNo(y.ticket)===ticket))||c.rows.some(y=>y!==r&&M.ticketNo(y.ticket)===ticket&&c.rows.indexOf(y)<c.rows.indexOf(r)))issues.push('此票已有采购依据，请核原确认单，勿重复采购');
   return {...r,ticket,issues,paymentRoute:paymentRoute(orders.find(o=>o.id===r.orderId)||{}),confirmed:!issues.length};});
  const n=c.rows.filter(r=>r.confirmed).length;c.state=n===c.rows.length&&n?'已复核':n?'部分复核':'待补资料';c.total=round(c.rows.filter(r=>r.confirmed).reduce((s,r)=>s+Number(r.amount),0));
  c.history.unshift({time:new Date().toLocaleString('zh-CN'),text:'人工核对：'+n+'条已复核，'+(c.rows.length-n)+'条待补；未登记付款'});
  if(old)db.confirmations.splice(db.confirmations.indexOf(old),1,c);else db.confirmations.unshift(c);return {record:c,duplicate:false};
+}
+// 只读引用每张确认单。尚未复核的票、机位和其他渠道沿用各自的付款依据。
+function settlementUse(c){
+ if(c.state!=='已复核')return '待复核完整';
+ if(!c.rows.length||!c.rows.every(r=>r.confirmed&&r.paymentRoute==='供应商汇款'))return '按原渠道核款';
+ return c.settlementUse==='随结'?'凭确认单随结':'另行对账';
+}
+function supplierEvidence(documents,funds,F){
+ const output=[];
+ for(const c of documents.confirmations){
+   const use=settlementUse(c);
+   if(c.company!==F.company||!['凭确认单随结','另行对账'].includes(use)||!(c.total>0))continue;
+   const orderIds=unique(c.rows.map(r=>r.orderId));
+   const group=funds.sources.find(s=>s.confirmationGroup&&s.company===c.company&&s.supplier===c.supplier&&s.currency===c.currency&&s.confirmations?.some(x=>x.id===c.id));
+   if(funds.sources.some(s=>!s.confirmationGroup&&s.company===c.company&&orderIds.includes(s.orderId)))continue;
+   const payment=group&&F.confirmationBalance(funds,group).find(x=>x.id===c.id);
+   const paid=payment?.paid||0,occupied=payment?.occupied||0;
+   const hold=group&&(group.paymentHold||F.uncheckedReturn(funds,group)||payment?.total!==c.total);
+   output.push({id:c.id,number:c.number,company:c.company,supplier:c.supplier,currency:c.currency,agreement:'供应商确认单',
+     terms:use==='凭确认单随结'?'随结':'按期对账',date:c.created.slice(0,10),node:'确认单 '+c.number,type:'第三方票代',
+     orderId:orderIds.join('、'),total:c.total,document:true,direct:use==='凭确认单随结',parent:group?.id,
+     basis:c.files.map(f=>f.name).join('、'),references:c.rows.map(r=>({ticket:r.ticket,order:r.orderId,name:r.name,amount:r.amount})),
+     paymentHold:hold?'原付款依据待核':'',payment:{applied:0,paid,occupied,available:Math.max(0,round(c.total-paid-occupied)),
+       hold:hold?'原付款依据待核':'',state:paid>=c.total?'已付清':occupied?'申请在途':paid?'部分已付':'未付款'}});
+ }
+ return output;
 }
 function syncSources(db,fd){const groups=new Map();for(const raw of db.confirmations){const c=copy(raw);c.rows=c.rows.filter(r=>r.confirmed&&r.paymentRoute==='供应商汇款'&&!fd.sources.some(s=>!s.confirmationGroup&&s.orderId===r.orderId));if(!c.rows.length)continue;c.total=round(c.rows.reduce((n,r)=>n+Number(r.amount),0));const k=[c.company,c.supplier,c.currency].join('|');if(!groups.has(k))groups.set(k,[]);groups.get(k).push(c);}
  for(const [k,cs] of groups){let s=fd.sources.find(s=>s.confirmationGroup===k);if(!s){s={id:id('SFQR'),confirmationGroup:k,company:cs[0].company,currency:cs[0].currency,type:'第三方票代',supplier:cs[0].supplier,terms:'随结',agreement:'供应商确认单',node:'已复核采购款',paid:0,account:'待财务核对',approved:false,date:new Date().toISOString().slice(0,10),invoice:'成本凭证待补',invoiceRequired:false,checked:true,platform:'',history:[]};fd.sources.unshift(s);}
@@ -77,5 +103,5 @@ function prices(o,B,bd){const sale=o.sale===''||o.sale==null?null:Number(o.sale)
  return {lines,total:sale===null?null:round(sale+service+deltas.reduce((n,c)=>n+c.amount,0)),note:tax===null?'票款按订单销售价，不以采购票面价推算报价':'税费引用原订单，票款加税费等于本单销售价'};
 }
 function customerHTML(o,kind,p){return '<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>'+E(kind+' '+o.id)+'</title><style>body{font:16px/1.7 system-ui;margin:42px;color:#24354b}h1{font-size:24px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:12px;text-align:left}td:last-child{text-align:right}.note{color:#68788a;font-size:13px}@media print{button{display:none}}</style><h1>'+E(kind)+'</h1><p>'+E(o.company)+'<br>订单：'+E(o.id)+'<br>结算客户：'+E(o.customer)+'<br>币种：'+E(o.currency)+'</p><table><thead><tr><th>费用项目</th><th>金额</th></tr></thead><tbody>'+p.lines.map(l=>'<tr><td>'+E(l.label)+'</td><td>'+Number(l.amount).toFixed(2)+'</td></tr>').join('')+'<tr><th>合计</th><td>'+ (p.total===null?'待确认':p.total.toFixed(2))+'</td></tr></tbody></table><p class="note">'+E(p.note)+'。本资料为我方费用说明，不是航司行程单、发票或报销凭证。报价调整请回原订单办理。</p><p class="note">生成时间：'+E(new Date().toLocaleString('zh-CN'))+'</p></html>';}
-return {key,load,save,copy,id,unique,E,catalog,owners,sampleFile,ensureExamples,paymentRoute,confirmationDraft,rowIssues,confirm,syncSources,storeDocument,forSource,prices,customerHTML};
+return {settlementUse,supplierEvidence,key,load,save,copy,id,unique,E,catalog,owners,sampleFile,ensureExamples,paymentRoute,confirmationDraft,rowIssues,confirm,syncSources,storeDocument,forSource,prices,customerHTML};
 });

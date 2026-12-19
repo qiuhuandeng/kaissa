@@ -41,6 +41,11 @@
   const positiveInt = x => num(x) && Number.isInteger(Number(x)) && Number(x)>0;
   function validDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s||'') && !isNaN(Date.parse(s)) && new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s; }
   function addDays(s,n) { if(!validDate(s))return '';const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+Number(n));return d.toISOString().slice(0,10); }
+  // 退位截止只影响退位政策。往返全部结束后，历史余量仍供核对，但不可再投放。
+  function ended(r,today=new Date().toLocaleDateString('sv-SE')){
+    const end=r.back&&validDate(r.returnDate)?r.returnDate:r.date;
+    return validDate(end)&&end<today;
+  }
   function deadlineState(date, paid, today) {
     if(paid)return '已付款';
     if(!validDate(date))return '未安排';
@@ -156,12 +161,14 @@
   function confirm(r,records,prototypeCharter=false) {
     if(r.status!=='待确认')throw Error('仅待确认采购可以入库');
     const errors=prototypeCharter&&r.type==='包机位'?[]:validate(r,records,r.id);if(errors.length)throw Error(errors.join('；'));
+    if(r.preDept&&!r.allocations.length&&ended(r))throw Error('航期已结束，请取消前置分配后核对历史采购');
     r.status='执行中';if(r.preDept&&!r.allocations.length) allocate(r,{kind:'部门额度',name:r.preDept,company:r.company,qty:Number(r.preQty),product:r.preProduct,owner:r.preOwner});
     log(r,'确认入库',r.qty+'席；依据 '+r.evidence);
   }
   function allocate(r,a) {
     if(r.charterLink||r.projectConflict)throw Error('本航次请在项目分配机位');
     if(r.status!=='执行中')throw Error('仅执行中机位可分配');
+    if(ended(r))throw Error('航期已结束，不能新增机位分配或认领');
     if(!positiveInt(a.qty)||Number(a.qty)>free(r,a.parent))throw Error('分配数量超出来源可用额度或不是正整数');
     if(a.company!==r.company)throw Error('使用公司与采购公司不一致，请另行办理内部供票');
     if(!a.name)throw Error('请选择部门、团期或分销客户');
@@ -260,7 +267,7 @@
   function groupPreview(records,rows,productId) {
     const p=products.find(x=>x.id===productId),sums={};return rows.map(row=>{
       const r=records.find(x=>x.id===row.record),errors=[];
-      if(!p)errors.push('请选择已有线路方案');if(!r||r.status!=='执行中')errors.push('机位未执行');
+      if(!p)errors.push('请选择已有线路方案');if(!r||r.status!=='执行中')errors.push('机位未执行');else if(ended(r))errors.push('航期已结束，不能新增团期');
       if(r&&p&&((r.requestProduct?r.requestProduct!==p.id:r.out!==p.out||r.back!==p.back)||r.returnDate!==addDays(r.date,p.days-1)))errors.push('线路天数或航段与机位不匹配');
       if(r&&row.company!==r.company)errors.push('团期公司与采购公司不一致');
       if(!positiveInt(row.qty))errors.push('团期名额须为正整数');
@@ -318,6 +325,6 @@
     b.id='AIR-202';c.id='AIR-203';e.id='AIR-205';f.id='AIR-206';
     return [a,b,c,d,e,f];
   }
-  const api={withProjects,linkedProject,claimSeats,declineReturn,storageKey,load,save,confirmLoss,connectPayment,purchaseAmount,company,flights,agreements,products,clone,id,validDate,addDays,deadlineState,key,validate,batchValidate,stats,free,make,confirm,allocate,release,requestReturn,confirmReturn,requestChange,confirmChange,groupPreview,buildGroups,paymentRequest,log,seed};
+  const api={ended,withProjects,linkedProject,claimSeats,declineReturn,storageKey,load,save,confirmLoss,connectPayment,purchaseAmount,company,flights,agreements,products,clone,id,validDate,addDays,deadlineState,key,validate,batchValidate,stats,free,make,confirm,allocate,release,requestReturn,confirmReturn,requestChange,confirmChange,groupPreview,buildGroups,paymentRequest,log,seed};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.AirInventory=api;
 })(typeof window==='object'?window:globalThis);

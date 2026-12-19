@@ -36,7 +36,7 @@
       must(item.company === s.company && item.customer === s.customer && item.currency === s.currency && item.group === s.group, '调整单的公司、客户、团号或币种不一致，请回原单核对');
       const v = sent(item);
       must(v.lines?.length && v.lines.every(l => validAmount(l.sale) && validAmount(l.cost)), '已确认版本金额不完整，请回航服原单核对');
-      must(v.lines.every(l => original.lines.some(x => x.orderId === l.orderId)), '补充调整超出原结算订单范围');
+      must(v.lines.every(l => original.lines.some(x => x.orderId === l.orderId)), '二次结算超出原结算订单范围');
       const sale = round(v.lines.reduce((n, l) => n + Number(l.sale), 0));
       const cost = round(v.lines.reduce((n, l) => n + Number(l.cost), 0));
       must(validAmount(v.totals?.sale) && validAmount(v.totals?.cost) && sale === Number(v.totals.sale) && cost === Number(v.totals.cost), '已确认版本合计与明细不符，请回航服原单核对');

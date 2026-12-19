@@ -210,12 +210,12 @@
       if(!String(reason||'').trim())throw Error('请填写需要供应商补充的材料或明细');
       s.returnReason=reason.trim();s.state='returned';event(s,'退回供应商补充：'+s.returnReason);return clone(s);
     }
-    function validateDraft(data, id) {
+    function validateDraft(data, id, keepIncoming=false) {
       if(!companies.includes(data.company)) throw Error('请选择有权限的采购公司');
       if(!agreements.valid(data.agreement,data.supplier,data.company)) throw Error('请选择本公司与该供应商的有效合作协议');
       if(!['CNY','EUR','JPY','USD'].includes(data.currency)) throw Error('请选择结算币种');
       if(!agreements.validDate(data.start)||!agreements.validDate(data.end)||data.start>data.end) throw Error('请填写有效的对账期间');
-      if(!data.ids.length) throw Error('请至少选择一条订单费用明细');
+      if(!data.ids.length&&!keepIncoming) throw Error('请至少选择一条订单费用明细');
       if(new Set(data.ids).size!==data.ids.length) throw Error('同一费用明细不能重复选择');
       return data.ids.map(key=>{
         const l=sources.find(x=>x.id===key);
@@ -228,11 +228,35 @@
       if(role!=='merchant') throw Error('供应商不能发起我方对账');
       const old=id?get(id):null;
       if(old) requireState(old,['draft'],'merchant');
-      const lines=validateDraft(data,id);
+      const bill=context?.air&&data.purchaseBill;
+      const lines=validateDraft(data,id,!submit&&bill?.issuer==='供应商出账'&&bill.originalRows?.length);
+      if(bill?.sourceStatement){
+        const parent=get(bill.sourceStatement),row=parent.purchaseBill?.originalRows?.find(x=>x.row===bill.sourceRow);
+        if(parent.state!=='confirmed'||!row||row.duplicate||parent.lines.some(x=>x.id===row.sourceId)||
+          statements.some(x=>x.state!=='void'&&x.purchaseBill?.sourceStatement===parent.id&&x.purchaseBill.sourceRow===bill.sourceRow))
+          throw Error('原件行已处理或不在待核范围');
+        if(['company','supplier','agreement','currency','start','end'].some(k=>data[k]!==parent[k])||lines.length!==1||
+          row.amount==null||row.sourceId&&row.sourceId!==lines[0].id||parent.purchaseBill.originalRows.some(x=>x.row!==row.row&&x.sourceId===lines[0].id)||
+          bill.claims?.length!==1||bill.claims[0].id!==lines[0].id||bill.claims[0].amount!==row.amount)
+          throw Error('补充核对须沿用原件行的公司、协议、期间、币种和金额');
+      }
       const s=old || {id:(context?.air?'HFGYDZ':'DZ20260926')+String(serial++).padStart(3,'0'),revision:1,history:[],events:[]};
       Object.assign(s,{company:data.company,supplier:data.supplier,agreement:data.agreement,currency:data.currency,start:data.start,end:data.end,remark:data.remark||'',lines,state:submit?'pending':'draft'});
+      if(context?.air&&data.purchaseBill){
+        s.purchaseBill=clone(data.purchaseBill);
+        if(submit){
+          for(const l of lines){
+            const claim=s.purchaseBill.claims?.find(x=>x.id===l.id);
+            if(claim&&claim.amount!==l.amount){
+              l.claim=claim.amount;
+              l.claimReason=s.purchaseBill.reference||s.purchaseBill.file||'供应商原账单';
+              s.state='disputed';
+            }
+          }
+        }
+      }
       if(!old) statements.unshift(s);
-      event(s,submit?'提交对账':'保存草稿');
+      event(s,s.state==='disputed'?'登记供应商来账差异':submit?'提交对账':'保存草稿');
       if(submit) s.history.push({revision:s.revision,lines:clone(s.lines),time:s.updated,action:'提交对账',actor:s.company});
       return clone(s);
     }
@@ -300,12 +324,23 @@
       if(!/\.(pdf|jpe?g|png)$/i.test(data.file))throw Error('请选择PDF或图片材料');
       f.submissions.push({...clone(data),actor:s.supplier+'财务人员'});f.status='待采购公司核对到账';event(s,'提交退款凭据 → '+s.company+'资金岗');return clone(s);
     }
+    function followUp(id,row,result,basis){
+      if(!context?.air||role!=='merchant')throw Error('请核对航服供应商账单');
+      const s=get(id),item=s.purchaseBill?.originalRows?.find(x=>x.row===row);
+      if(s.state!=='confirmed'||!item||item.duplicate||s.lines.some(x=>x.id===item.sourceId)||
+        statements.some(x=>x.state!=='void'&&x.purchaseBill?.sourceStatement===id&&x.purchaseBill.sourceRow===row))
+        throw Error('本行不在待核范围');
+      if(!['待补采购依据','跨期待核','待供应商更正'].includes(result)||!basis?.trim())throw Error('请填写待核原因及后续处理依据');
+      (s.purchaseBill.followUps||=[]).unshift({row,result,basis:basis.trim(),time:new Date().toLocaleString('zh-CN'),actor:s.purchaseBill.owner});
+      event(s,'原件第 '+row+' 行 · '+result+' · '+basis.trim());
+      return clone(s);
+    }
     if(context?.air){
       sources.splice(0,sources.length,...clone(context.air.sources));
       statements.splice(0,statements.length,...clone(context.air.statements));
       serial=statements.length+1;
     }
-    return { role, supplier, refundProof, purchases:()=>clone(purchases.filter(purchaseVisible)), purchase:id=>clone(purchase(id)), replyPurchase, acceptPurchase, confirmService, companies:(role==='merchant'?companies:[...new Set(sources.filter(l=>l.supplier===supplier).map(l=>l.company))]).slice(), list:()=>clone(statements.filter(visible)), get:id=>clone(get(id)), sources:()=>clone(sources.filter(l=>role==='merchant'?companies.includes(l.company):l.supplier===supplier)), availability:(id,editingId)=>availability(sources.find(x=>x.id===id),editingId), billAvailability, matchBill:(data,id)=>{const m=matchBill(data,id);return {id:m.target?.state==='draft'?'':m.target?.id||'',revision:m.target?.revision??null,existing:!!m.target};}, submitBill, reviewBill, returnBill, saveDraft, respond, resolve, voidDraft, invoice };
+    return { role, supplier, ...(context?.air?{followUp}:{}), refundProof, purchases:()=>clone(purchases.filter(purchaseVisible)), purchase:id=>clone(purchase(id)), replyPurchase, acceptPurchase, confirmService, companies:(role==='merchant'?companies:[...new Set(sources.filter(l=>l.supplier===supplier).map(l=>l.company))]).slice(), list:()=>clone(statements.filter(visible)), get:id=>clone(get(id)), sources:()=>clone(sources.filter(l=>role==='merchant'?companies.includes(l.company):l.supplier===supplier)), availability:(id,editingId)=>availability(sources.find(x=>x.id===id),editingId), billAvailability, matchBill:(data,id)=>{const m=matchBill(data,id);return {id:m.target?.state==='draft'?'':m.target?.id||'',revision:m.target?.revision??null,existing:!!m.target};}, submitBill, reviewBill, returnBill, saveDraft, respond, resolve, voidDraft, invoice };
   }
   const api={createSession,states,sum,cents};
   root.SupplierReconciliationModel=api;

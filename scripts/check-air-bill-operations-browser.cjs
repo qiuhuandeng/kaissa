@@ -47,11 +47,12 @@ const url=new URL('merchant/finance/air-bills.html',process.argv[2]||pathToFileU
   await choose('分行确认');await disputed('P01').check();await p.fill('[name=reason]','客户要求复核散客票价');
   assert.match(await text('#bill-reply'),/确认2笔¥10,000.00争议1笔¥2,000.00本版确认后可申请¥10,000.00/);
   await check();await shot('03-dispute');await act('save-confirm');
+  assert.match(await text('.bill-figures'),/本期应收¥12,000.00客户已确认¥10,000.00争议金额¥2,000.00/);
   assert.match(await text('.bill-figures'),/未收余额¥12,000.00可申请收款¥10,000.00/);
   await shot('04-split');await act('disputes');assert.equal(await count('.bill-table tbody tr'),1);
   assert.match(await text('.bill-table'),/客户要求复核散客票价/);assert.equal(await count('a[href*="HFJS09-P01"]'),1);
   await act('back');assert.equal(await p.inputValue('#bill-search [name=keyword]'),'9990916000002');
-  const csv=await download('export-list');assert.match(csv,/可申请收款/);assert.match(csv,/"12000","10000","1","有争议"/);
+  const csv=await download('export-list');assert.match(csv,/可申请收款/);assert.match(csv,/"12000","10000","1","有争议","2000"/);
   await act('reset');await shot('01-list');await p.goto(billURL);await act('prepare');
   assert.equal(await count('.bill-verify'),2);assert.doesNotMatch(await text('#bill-prepare'),/HFZD09-P01/);
   await check();await shot('05-request');await act('collect');

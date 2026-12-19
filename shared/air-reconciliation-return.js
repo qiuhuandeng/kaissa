@@ -5,7 +5,7 @@
   const link=document.createElement('a');
   link.className='btn btn-secondary';
   link.textContent=supplier?'返回供应商对账':'返回本期对账';
-  link.href=supplier?'../tour/supplier-reconciliation.html?air=1&statement='+encodeURIComponent(supplier):
+  link.href=supplier?'../finance/air-reconciliation.html?kind=供应商账单&statement='+encodeURIComponent(supplier):
    '../finance/air-reconciliation.html?'+new URLSearchParams({id,kind:p.get('reconKind')||'BSP账单',line:p.get('reconLine')||'',
      keyword:p.get('search')||'',state:p.get('state')||'',currency:p.get('currency')||'',result:p.get('result')||'',find:p.get('find')||''});
   const place=()=>document.querySelector('.topbar .breadcrumb')?.after(link);

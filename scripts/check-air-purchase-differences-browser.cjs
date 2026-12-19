@@ -1,0 +1,113 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
+const {pathToFileURL}=require('node:url'),{chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'playwright');
+const base=pathToFileURL(path.resolve(__dirname,'../merchant')+path.sep);
+const desk='finance/air-reconciliation.html',evidence=process.env.AIR_PURCHASE_EVIDENCE;
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true,args:['--allow-file-access-from-files']});
+ const errors=[];
+ async function fresh(){
+  const p=await browser.newPage({viewport:{width:1366,height:940}});
+  p.setDefaultTimeout(6000);
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.clock.install({time:new Date('2026-12-19T12:00:00+08:00')});
+  await p.route(/^https?:/,r=>r.abort());
+  return p;
+ }
+ let p=await fresh();
+ const go=u=>p.goto(new URL(u,base).href);
+ const click=s=>p.locator(s+':visible').first().click();
+ const ar=a=>click('[data-ar="'+a+'"]'),rec=a=>click('[data-rec-action="'+a+'"]');
+ const fill=(key,v)=>p.fill('[name="'+key+'"]:visible',v);
+ const read=async(s='body')=>(await p.locator(s).first().innerText()).replace(/\s+/g,' ');
+ const has=async(regex,s)=>assert.match(await read(s),regex);
+ const row=ref=>click('tr:has-text("'+ref+'") [data-ar=line]');
+ const bills=()=>p.evaluate(()=>airSupplierScope().session.list());
+ const shot=async name=>{
+   if(!evidence)return;
+   fs.mkdirSync(evidence,{recursive:true});
+   await p.locator('#ar-toast:visible,.rec-toast:visible').first().waitFor({state:'hidden'});
+   await p.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
+ };
+ const widths=async list=>{
+   for(const width of [1280,1366,768]){
+    await p.setViewportSize({width,height:940});
+    assert.deepEqual(await p.evaluate(()=>[document.documentElement,...document.querySelectorAll('.ar-layer .show .modal-body,.rec-overlay.show .rec-body,.ar-scope-row,.ar-period')].filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+2).map(e=>e.className)),[]);
+    if(list&&width>=1280)assert.ok(await p.locator('.air-list-table table').first().evaluate(t=>t.offsetWidth<=t.parentElement.clientWidth+1));
+   }
+   await p.setViewportSize({width:1366,height:940});
+ };
+ const startFile=async lines=>{
+   await go(desk+'?kind=供应商账单');await rec('air-sources');await p.selectOption('#recIssuer','供应商出账');
+   await p.fill('#recBillRef','GW-1219');
+   await p.setInputFiles('#recAirFile',{name:'来账.csv',mimeType:'text/csv',buffer:Buffer.from('采购确认单号,金额\n'+lines)});
+   await p.waitForFunction(()=>document.querySelector('#recFileNote').innerText.includes('已按采购确认单号读取'));
+ };
+ try{
+   await go(desk+'?kind=平台订单');await widths(true);await ar('new');await fill('statementEnding','5600');
+   await has(/平台计算期末 ¥5,500.00.*列示减计算期末 ¥100.00/,'#ar-purchase-total');
+   await ar('apply-import');await ar('open-sheet');const back=p.url(),id=new URL(back).searchParams.get('id');
+   await go('finance/air-settlement.html?order=HFPT10-01');await click('[data-ab=create-settlement]');await click('[data-ab=submit-settlement]');
+   await go(back);await row('CA-PAY-10');await ar('resolve');
+   await has(/平台净票款 ¥3,500.00.*系统净票款 ¥3,500.00.*交易待核 0 行.*余额差额 ¥100.00 待说明/);
+   await ar('submit');await has(/核对平台余额/,'#ar-title');
+   await fill('statementEnding','5500');await has(/列示减计算期末 ¥0.00/,'#ar-period-check');
+   await fill('statementEnding','5600');await p.selectOption('[name=periodResult]','跨期未达');
+   await fill('periodReason','期末多 100 元，核对下期入账流水');await fill('periodRef','余额表 P10-1219');
+   await ar('save-period');await has(/余额差额 ¥100.00 保留/);
+   await p.locator('.ar-period').first().scrollIntoViewIfNeeded();await shot('platform-difference');
+   await ar('submit');await go('approval/approvals.html?business=airrecon&id='+id);await ar('review');
+   await has(/原差额 ¥0.00.*平台减系统期末 ¥100.00.*跨期未达.*P10-1219/,'#ar-body');await widths(false);
+   await fill('reason','保留跨期差，随下期复核');await ar('approve');await go(back);await has(/已确认.*余额差额 ¥100.00 保留.*保留跨期差/);
+   assert.equal(await p.locator('[data-ar=period]').count(),0);
+   console.log('PASS 平台净票款相符仍单列 100 元余额差，预览更正、保留依据、送审、复核意见和只读状态');
+   await go(desk);await widths(true);await click('tr:has-text("HFDZ20261017001") [data-ar=detail]');
+   await ar('import');await fill('dueAmount','93800');await has(/应缴差额 ¥1,300.00/,'#ar-purchase-total');
+   await ar('apply-import');await click('#ar-footer [data-ar=close]');await ar('suggest');
+   await row('ACM1017');await p.selectOption('#ar-body [name=result]',{label:'原单调整已核实'});
+   await fill('proofRef','GZ-ACM-1017');await fill('proofDelta','-500');await ar('resolve');
+   await ar('submit');await has(/核对应缴额/,'#ar-title');
+   await p.selectOption('[name=periodResult]','另项费用');await fill('periodRef','BSP-10-03 附件 2');
+   await fill('periodReason','另列费用 1,300 元，待财务核实付款依据');await ar('save-period');
+   await ar('submit');await go('approval/approvals.html?business=airrecon&id=HFDZ20261017001');await ar('review');
+   await has(/原差额 ¥-500.00.*账单净额 ¥92,500.00.*账单应缴额 ¥93,800.00.*应缴额减账单净额 ¥1,300.00.*BSP-10-03 附件 2/,'#ar-body');
+   await widths(false);await shot('bsp-review');await fill('reason','已复核两项差额，保留另列费用');await ar('approve');
+   await go(desk+'?id=HFDZ20261017001');await ar('payment');await widths(false);
+   await has(/本期账单 ¥92,500.00.*列示应缴额 ¥93,800.00.*可申请 ¥92,500.00.*¥-500.00.*¥1,300.00.*待财务确认.*已复核两项差额/,'#ar-body');
+   await shot('bsp-payment');await click('#ar-footer [data-ar=close]');
+   const dl=p.waitForEvent('download');await ar('export-detail');
+   const csv=fs.readFileSync(await(await dl).path(),'utf8');assert.match(csv,/93800.*92500.*1300.*BSP-10-03/);
+   assert.equal(csv.match(/"93800"/g).length,1);
+   console.log('PASS BSP 交易差 -500 与应缴差 1,300 分别复核，清单沿用 92,500，导出只列一次账期金额');
+   await startFile('HF10-AP02,8000\nHF10-RET,2500\nOTHER-007,3000');
+   await has(/13,500.00.*10,500.00.*待核 1 笔 ¥3,000.00.*OTHER-007/,'#recAirUnmatched');await widths(false);
+   const start=await p.inputValue('#recDraftStart');
+   await p.fill('#recDraftStart','2027-01-01');
+   await has(/13,500.00.*待核 3 笔.*不在本次期间/,'#recAirUnmatched');
+   await p.fill('#recDraftStart',start);assert.equal(await p.inputValue('#recBillRef'),'GW-1219');
+   await p.uncheck('[data-air-pick="HF10-RET"]');
+   await rec('save');const first=(await bills())[0];await p.reload();await click('[data-rec-open="'+first.id+'"]');
+   await has(/13,500.00.*待核 2 笔.*OTHER-007/,'#recAirUnmatched');
+   await p.check('[data-air-pick="HF10-RET"]');
+   await has(/待核 1 笔 ¥3,000.00/,'#recAirUnmatched');await rec('submit');await rec('respond');
+   await has(/本版已确认.*13,500.00.*本版确认 ¥10,500.00.*待核 1 笔 ¥3,000.00.*OTHER-007/);await has(/对账详情/,'#recDrawerTitle');await shot('supplier-partial');
+   await click('[data-air-follow]');await p.selectOption('#recFollowResult','待供应商更正');await p.fill('#recFollowBasis','第 4 行缺对应确认单');await rec('save-incoming');
+   await rec('close');await p.reload();await widths(true);await has(/待核 ¥3,000.00.*本版已确认/,'.rec-list');
+   await click('[data-rec-open="'+first.id+'"]');await p.waitForSelector('.rec-overlay.show .ar-bill-scope');
+   await has(/OTHER-007.*待供应商更正.*缺对应确认单/,'.ar-bill-scope');
+   assert.equal((await bills())[0].lines.length,2);
+   console.log('PASS 13,500 来账本版仅确认 10,500，剩余 3,000 保留原行及后续处理依据');
+   await p.close();p=await fresh();await startFile('HF10-AP02,8000\nHF10-RET,2500\nHF10-RET,2500');
+   await p.uncheck('[data-air-pick="HF10-RET"]');await rec('submit');await rec('respond');
+   const parent=(await bills())[0];await has(/重复剔除 1 笔 ¥2,500.00/);
+   await click('[data-air-follow]');await p.selectOption('#recFollowResult','补充核对');
+   await p.fill('#recFollowBasis','已补齐原件第 3 行的确认依据');await rec('save-incoming');await rec('respond');
+   const after=await bills();assert.deepEqual(after[0].lines.map(l=>l.id),['HF10-RET']);
+   assert.deepEqual(after[1].lines,parent.lines);assert.equal(after[0].purchaseBill.sourceStatement,parent.id);
+   await rec('close');await p.waitForTimeout(320);await click('[data-rec-open="'+parent.id+'"]');await p.waitForSelector('.rec-overlay.show .ar-bill-scope');
+   await has(/待核 0 笔.*补充已确认原额 ¥2,500.00.*重复剔除/);
+   assert.equal(await p.locator('[data-air-follow]').count(),0);await shot('supplier-supplement');
+   console.log('PASS 只对 2,500 余项补充确认，已确认原版未改，重复行不计入');
+   assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

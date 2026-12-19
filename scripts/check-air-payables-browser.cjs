@@ -34,16 +34,16 @@ async function run(browser){
  };
  try{
   await go(detail);
-  await ab('submit-settlement');await click('a[href*="approvals.html?business=air"][href*="HFJS20261017001"]');
+  await ab('submit-settlement');await go('approval/approvals.html?business=air&kind=settlement&id=HFJS20261017001');
   await click('[data-ab=decision][data-id$="通过"]');await ab('review','settlement|HFJS20261017001');
   await click('[data-ab=decision][data-id$="通过"]');await byName('返回原结算');
   await ab('send');await ab('send-confirm');
-  await byName('查看接收费用');await p.locator('#aic-checked').check();await click('[data-aic=accept]');
-  await byName('返回航服原单核对');await ab('tab','收付明细');await byName('办理剩余收款');
+  await go('tour/fulfillment-cost.html?tab=internal-air&group='+group+'&supply=HFJS20261017001');await p.locator('#aic-checked').check();await click('[data-aic=accept]');
+  await byName('返回航服原单核对');await ab('tab','收付明细');await go('finance/air-funds.html?due=1&settlement=HFJS20261017001');
   await af('due-collect');await af('collection-submit');await af('pay-result');await af('save-pay');
   await go(detail);await ab('tab','收付明细');assert.match(await text('#ab-drawer-body'),/实收¥81,000.00未收¥0.00/);
   assert.equal(await p.locator('#ab-drawer a[href*="due=1"]').count(),0);
-  await byName('查看待付依据 · CA-S-1 / CA-S-2');await p.locator('[data-payable="HFCA10-01"]').waitFor();
+  await go(entry+'&keyword=HFCA10-01');await p.locator('[data-payable="HFCA10-01"]').waitFor();
   assert.equal(await p.locator('[data-payable]').count(),1);
   await af('ap-reset');assert.equal((await text('a.nav-item.active')),'付款与预付');
   for(const width of [1440,1024,768]){

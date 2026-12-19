@@ -1,9 +1,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
-const {chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'/Users/qiu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'playwright');
 const out=process.env.AIR_EVIDENCE||fs.mkdtempSync(path.join(require('node:os').tmpdir(),'air-inventory-'));
 fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const b=await chromium.launch({channel:'chrome',headless:true,args:['--allow-file-access-from-files']}),ctx=await b.newContext({viewport:{width:1440,height:1000},acceptDownloads:true}),p=await ctx.newPage(),errors=[],checks=[];
+ await p.clock.setFixedTime(new Date('2026-10-19T12:00:00+08:00'));
  p.setDefaultTimeout(7000);p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:\/\//,r=>process.argv[2]&&r.request().url().startsWith(process.argv[2])?r.continue():r.abort());
  const base=new URL('merchant/tour/resource-procurement-inventory.html',process.argv[2]||pathToFileURL(process.cwd()+path.sep)).href;
  const go=async kind=>{await p.goto(base+'?kind='+kind);await p.waitForTimeout(300);};
@@ -40,7 +41,8 @@ fs.mkdirSync(out,{recursive:true});
  await act('allocate','AIR-BLK-20260618-001');await sel('kind','团期使用');await sel('schedule','OTHERDATE');await act('allocate-save');assert.match(await p.locator('#air-error').innerText(),/日期或航段/);await sel('schedule','OTHERCOMPANY');await act('allocate-save');assert.match(await p.locator('#air-error').innerText(),/公司/);pass('团期日期与公司不符阻断');await close();
  await act('detail','AIR-BLK-20260618-001');await act('detail-tab','机位分配');await shot('allocation-quantities');await close();
  await p.locator('#air-rows details summary').click();await act('return','AIR-BLK-20260618-001');await p.selectOption('[name=stage]','待确认');await field('qty',21);await field('reason','销售计划调整');await act('simple-save');assert.match(await p.locator('#air-error').innerText(),/超过/);await field('qty',5);await act('simple-save');assert.equal(await p.evaluate(()=>AirInventory.stats(AirInventoryPage.records.find(r=>r.id==='AIR-BLK-20260618-001')).effective),80);const ret=await p.evaluate(()=>AirInventoryPage.records.find(r=>r.id==='AIR-BLK-20260618-001').returns.at(-1).id);await act('review-change',ret);await field('evidence','');await act('simple-save');assert.match(await p.locator('#air-error').innerText(),/依据/);await field('evidence','国航退位确认书TW-1017');await act('simple-save');assert.equal(await p.evaluate(()=>AirInventory.stats(AirInventoryPage.records.find(r=>r.id==='AIR-BLK-20260618-001')).effective),75);assert.equal(await p.evaluate(()=>AirInventoryPage.records.find(r=>r.id==='AIR-BLK-20260618-001').returns.at(-1).loss),null);pass('退位申请不扣库存，确认后扣减且不擅算损耗');await shot('return-confirmed');
- await act('detail-tab','付款安排');await act('payment','AIR-BLK-20260618-001');await p.waitForURL(/air-funds/);
+ await act('detail-tab','付款安排');assert.equal(await p.locator('[data-air=payment]').count(),0);
+ assert.match(await p.innerText('#air-drawer-body'),/付款|已付/);assert.match(p.url(),/resource-procurement-inventory/);
  assert.equal(await p.evaluate(()=>AirInventory.load().find(r=>r.id==='AIR-BLK-20260618-001').payments[1].paid),0);pass('付款申请与实付分离');
  await go('air');await act('import');
  const downloading=p.waitForEvent('download');await act('template');const file=await downloading;

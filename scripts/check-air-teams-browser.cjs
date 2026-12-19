@@ -17,10 +17,13 @@ async function run(browser){
  const txt=(selector='#air-teams')=>p.locator(selector).innerText();
  const handoff=async()=>{await at('handoff');await at('submit-source');};
  async function build(){
-   await at('build');await at('draft');await p.waitForURL('**/air-order-edit.html?**');
+   await at('build');await at('draft');const teamUrl=p.url();assert.match(teamUrl,/air-teams/);
+   const draft=await p.evaluate(()=>AirOrders.load().orders[0]);assert.equal(draft.state,'草稿');
+   assert.ok((await txt('.at-body')).includes(draft.id));
+   await go('tour/air-orders.html?order='+encodeURIComponent(draft.id));await click('[data-ao=edit]');
    await click('[data-ao=submit-edit]');await p.waitForURL('**/air-order-detail.html?**');
    const order=await p.evaluate(()=>AirOrders.load().orders.find(x=>x.id===new URL(location.href).searchParams.get('id')));
-   assert.equal(order.state,'待确认');await click('[data-ao=back]');await p.waitForURL('**/air-teams.html?**');
+   assert.equal(order.id,draft.id);assert.equal(order.state,'待确认');await go(teamUrl);await at('view','名单与出票');
    return order;
  }
  try{
@@ -28,10 +31,10 @@ async function run(browser){
    const readLinks=()=>p.locator('a.nav-item[data-route-href]').evaluateAll(a=>a.map(x=>[x.title,x.href]));
    const air=await readLinks();
    const groups=await p.locator('.nav-parent > .nav-item').evaluateAll(a=>a.map(x=>x.dataset.title));
-   assert.deepEqual(groups,['航服业务','结算对账']);
-   assert.deepEqual(air.map(x=>x[0]),['机票订单','团队供票','机位管理','出票核对','退改处理','业务结算','客户账单','采购对账']);
-   await click('.nav-parent:not(.open) > .nav-item[data-title="结算对账"]');
-   assert.equal(await p.locator('a.nav-item:visible').count(),8);
+   assert.deepEqual(groups,['航服业务','结算与对账']);
+   assert.deepEqual(air.map(x=>x[0]),['机票订单','团队供票','机位管理','出票核对','退改处理','业务结算','客户对账','采购对账','内部对账']);
+   await click('.nav-parent:not(.open) > .nav-item[data-title="结算与对账"]');
+   assert.equal(await p.locator('a.nav-item:visible').count(),9);
    await shot('01-menu');
    await go('finance/air-funds.html');
    const finance=await p.locator('.nav-parent:has(> [data-title="航服财务"]) a.nav-item').evaluateAll(a=>a.map(x=>[x.title,x.href]));
@@ -40,13 +43,13 @@ async function run(browser){
      await go(url);assert.deepEqual(await p.locator('a.nav-item.active').allTextContents(),[name]);
      const index=air.findIndex(x=>x[0]===name);
      assert.equal(await p.locator('.nav-primary-item.current').getAttribute('data-title'),index<0?'财务管理':'航服中心');
-     const prefix=index<0?'财务/航服财务':index<5?'航服中心/航服业务':'航服中心/结算对账';
+     const prefix=index<0?'财务/航服财务':index<5?'航服中心/航服业务':'航服中心/结算与对账';
      assert.equal((await p.locator('.breadcrumb').innerText()).replace(/\s/g,''),prefix+'/'+name);
      assert.ok(await p.locator('tbody tr:visible').count(),name);
-     const tab={'付款与预付':'付款办理','银行对账':'银行流水','采购对账':'BSP账单','收款与退款':'收款申请','发票管理':'开票申请','凭证核对':'结算来源'}[name];
+     const tab={'付款与预付':'付款办理','采购对账':'BSP账单','收款与退款':'收款申请','发票管理':'开票申请','凭证核对':'结算来源'}[name];
      if(tab)assert.ok((await p.locator('.tab-item.active:visible').allTextContents()).includes(tab),name);
    }
-   console.log('航服八项与财务下航服财务五项均有业务内容，页签及导航高亮正确');
+   console.log('航服九项与财务下航服财务五项均有业务内容，页签及导航高亮正确');
    await go(teams);
    for(const width of [1440,1024,768]){
      await p.setViewportSize({width,height:960});
@@ -73,13 +76,17 @@ async function run(browser){
    },fs.readFileSync(await zip.path()).toString('base64'));
    assert.equal(names.length,2);assert.match(names[0][0],/PEK-28人-2026.2/);assert.match(names[1][0],/SHA-2人-2026.2/);
    assert.deepEqual(names.map(x=>x[1]),[29,5]);await shot('04-files');await at('close');
-   await p.getByText('办理出票',{exact:true}).click();assert.match(await txt('#ao-layer'),/已选 1 人段/);
+   assert.equal(await p.getByText('办理出票',{exact:true}).count(),0);
+   await p.locator('.at-body a[href*="id=HF-TM-030"]').first().click();
+   await p.waitForURL('**/air-order-detail.html?**');assert.equal(await p.locator('#ao-layer.show').count(),0);
+   await click('[data-ao=issue]');assert.match(await txt('#ao-layer'),/已选 1 人段/);
    await click('[data-ais=save]');await click('#ao-layer-footer [data-ao=close]');await click('[data-ao=back]');
+   await p.waitForSelector('.at-body:visible');
    assert.match(await txt(),/30 \/ 30/);assert.match(await txt(),/旅客与航段（0 人）/);
-   await at('view','费用与结算');await p.getByText('核对待结订单',{exact:true}).click();
-   assert.equal(await p.locator('#ab-drawer input[name=ab-order]').count(),1);assert.match(await txt('#ab-drawer'),/HF-TM-030/);
-   await p.goBack();await at('back');assert.equal(await keyword.inputValue(),'上海联运');await at('reset');
-   console.log('三档宽度及固定列正常，28 与 2 人两份工作簿逐项读回，只补联运缺段 29→30，保留原团与筛选，原核单范围一单');
+   await at('view','费用与结算');assert.doesNotMatch(await txt('.at-body'),/业务结算|核对待结订单/);
+   assert.match((await txt('.at-body')).replace(/\s/g,''),/HF-TM-030.*96,000.*90,000.*6,000/);
+   await at('back');assert.equal(await keyword.inputValue(),'上海联运');await at('reset');
+   console.log('三档宽度及固定列正常，28 与 2 人两份工作簿逐项读回，只补联运缺段 29→30，保留原团、筛选及费用');
    await open('EU20261014001');await at('view','收付款');await at('unpaid');
    for(const amount of ['81,000','80,000','31,000','40,000'])assert.ok((await txt()).includes(amount));
    await shot('05-funds');await at('back');
@@ -105,7 +112,7 @@ async function run(browser){
    for(const source of [a,b]){
      await go('sales/orders-detail.html?orderNo='+source);await click('[data-tab=travelers]');
      assert.equal(await p.locator('#travelerTableRows tr[data-ot-person]').count(),2);
-     await click('.ao-handoff-toolbar a');
+     await click('.ao-handoff-toolbar a');await p.waitForSelector('.at-card');
      assert.match(await txt(),/旅客与航段（2 人）/);assert.ok((await txt()).includes(source));assert.ok(!(await txt()).includes(source===a?b:a));
    }
    await go('sales/orders-detail.html?orderNo='+a);await click('[data-tab=travelers]');await click('#travelerTableRows [data-ot-edit="0"]');
@@ -119,7 +126,8 @@ async function run(browser){
    await doc.fill('E99009901');await click('#saveTravelerDetail');
    await click('.ao-handoff-toolbar button');await p.locator('[data-as-order] [data-as-select]').first().check();await click('[data-as=submit]');
    assert.match(await txt('#as-demand-dialog'),/待计调核对/);
-   await go(teams+'?group='+group);await at('view','名单与出票');await p.getByText('原单核对',{exact:true}).click();
+   await go(teams+'?group='+group);await at('view','关联订单');
+   await p.locator('.at-body a').filter({hasText:order.id}).first().click();
    await click('[data-row-more]');await click('[data-ao=source-review]');
    for(const action of ['review','accept']){
      await p.locator('[data-as-field=opinion]').fill('核对本次证件');await click('[data-as='+action+']');

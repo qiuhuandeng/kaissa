@@ -73,15 +73,15 @@ async function run(browser){
    assert.deepEqual(await p.locator('.at-tab [data-at=view]').allTextContents(),['名单与出票','机位使用','关联订单','费用与结算','收付款']);
    assert.match(await text('#air-teams'),/草稿1单.*首批.csv.*1行/);
    await check('04-repair');
-   await p.getByText('继续编辑',{exact:true}).first().click();await p.waitForSelector('#ao-edit-form');
+   assert.equal(await p.getByText('继续编辑',{exact:true}).count(),0);
+   await go('tour/air-orders.html?order='+encodeURIComponent(draft.id));await ao('edit');await ao('edit-tab','乘客');
    await ao('roster-open',draft.rosterBatches[0].id);
    assert.equal(await p.locator('[name=docNo]').count(),1);
    await p.fill('[name=docNo]','E77001889');await ao('roster-apply');await close();
    await ao('roster-open');await ao('roster-apply');await close();
    const updated=await save();assert.equal(updated.id,draft.id);assert.equal(updated.people.length,4);
    assert.equal(updated.tickets.length,8);assert.equal(updated.rosterBatches[0].pending.length,0);
-   assert.equal(await p.locator('#air-orders-app a[href*="air-teams.html"]').count(),0);
-   await ao('back');await p.waitForSelector('.at-card');assert.match(await text('#air-teams'),/旅客与航段（4人）/);
+   await team();await p.waitForSelector('.at-card');assert.match(await text('#air-teams'),/旅客与航段（4人）/);
    await p.click('[data-at=view][data-id=关联订单]');assert.match(await text('#air-teams'),new RegExp(draft.id));
    await open();await field('customer').selectOption('远行同业旅行社');const other=await save();
    assert.notEqual(draft.id,other.id);

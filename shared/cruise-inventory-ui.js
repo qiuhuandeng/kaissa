@@ -376,7 +376,7 @@ function renderSettlementPrices(){
   field('调价原因','reason',draft.reason,'textarea',null,true))):'';
  open('门店与渠道结算价',grid(field('航次／舱型','stock',st.id,'select',s.stocks.filter(item=>item.voyage===v.id)
   .map(item=>({value:item.id,label:stockLabel(item)}))))+current+editor,
-  btn('price-detail','返回航次价格',st.id,'crp-btn')+'<span class="crp-spacer"></span>'+
+  '<a class="crp-btn" href="../channel/pricing.html?stock='+encodeURIComponent(st.id)+'&amp;mode='+(editable?'edit':'view')+'">包船梯度价</a>'+btn('price-detail','返回航次价格',st.id,'crp-btn')+'<span class="crp-spacer"></span>'+
   ((st.settlementRules||[]).length?btn('export-settlement-prices','导出结算价',st.voyage,'crp-btn'):'')+
   (editable&&draft.id?btn('settlement-prices','新增结算价',st.id,'crp-btn'):'')+(editable?btn('submit-settlement-price','提交审批','','crp-btn primary'):''));
 }

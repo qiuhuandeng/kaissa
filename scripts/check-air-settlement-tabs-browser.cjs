@@ -71,16 +71,16 @@ const base=new URL('merchant/finance/air-settlement.html',process.argv[2]||pathT
   await tab('结算记录');assert.match(await read('.ab-track'),/审批及办理记录.*提交/);
   console.log('散客缺票、成本待补及服务费定位正确，齐全的散单提交后出现结算记录');
   await go('?id=HFJS20261017010');await p.click('[data-filter=late]');
-  assert.match(await read('.as-changes'),/-100.00.*-80.00.*待结调整/);await fit();await shot('06-pending');
+  assert.match(await read('.as-changes'),/-100.00.*-80.00.*待二次结算/);await fit();await shot('06-pending');
   await act('change','HFTG20261018F10');await p.keyboard.press('Escape');
   assert.equal(await p.inputValue('.as-find select'),'late');
   await p.click('[data-as-view=收付明细]');assert.match(await read('.as-cash-totals'),/实收¥2,900.00未收¥0.00实付¥2,720.00未付¥0.00/);
   assert.match(await read('.as-receipts'),/客户退款.*-100.00.*已退客户演示凭据/);
   assert.match(await read('.as-payments'),/供应商退回.*-80.00.*供应商退回演示凭据/);await shot('07-cash');
   await tab('结算记录');await fit();await shot('08-history');
-  await act('supplement');await act('create-supplement');await tab('收付明细');
+  await act('second-settlement');await tab('收付明细');
   assert.equal(await number('.as-receipts'),1);assert.equal(await number('.as-payments'),1);
   assert.doesNotMatch(await read('.as-cash-totals'),/3,000|2,900/);
-  assert.deepEqual(errors,[]);console.log('退费生效，按净额查看两边退款凭据，补充调整只含当前金额，原版可追溯');
+  assert.deepEqual(errors,[]);console.log('退费生效，按净额查看两边退款凭据，二次结算只含本次差额，原版可追溯');
  }catch(e){console.error(p.url(),errors);throw e;}finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

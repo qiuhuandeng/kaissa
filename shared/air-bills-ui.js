@@ -19,9 +19,9 @@
  const dates=['全部账期','本期','历史未清'];
  let ctx,client,view,filtered=[],sheet=q.get('tab')||'账单明细',status=q.get('state')||'全部',draftVersion,opener,checking,showDisputes=false;
  const getOrder=id=>ctx.f.orders.find(o=>o.id===id);
- const orderLink=id=>link(id,ctx.data.orders.some(o=>o.id===id)?'../tour/air-order-detail.html?id='+u(id)+'&tab='+u('收付款'):'air-funds.html?order='+u(id));
+ const orderLink=id=>ctx.data.orders.some(o=>o.id===id)?link(id,'../tour/air-order-detail.html?id='+u(id)+'&tab='+u('收付款')):E(id);
  const source=id=>link(id,'air-settlement.html?id='+u(id));
- const collection=(p,label=p.id)=>link(label,'air-funds.html?collection='+u(p.id));
+ const collection=p=>link(p.id,'air-funds.html?collection='+u(p.id)+'&record=1');
  const receipt=id=>link(id,'air-funds.html?receipt='+u(id));
  function table(cols,rows,widths,empty='暂无记录'){
   const sticky=(i)=>widths&&i===cols.length-1?' class="ab-sticky"':'';
@@ -84,18 +84,18 @@
    const {b}=v,m=n=>money(n,b.currency);
    return [line(b.customer)+line([b.contract,b.contractVersion?'第 '+b.contractVersion+' 期':'',b.currency].filter(Boolean).join(' · '),true),line(b.period)+line(b.id,true),
     line(v.rows.length+' 单 / '+v.settlements.length+' 份')+line(b.versions.length?'第 '+b.versions.length+' 版':'尚未出账',true),
-    line(m(v.total))+line('已确认 '+m(v.confirmedAmount),true),line(m(v.paid))+(v.advance?line('含抵用 '+m(v.advance),true):''),
-    line(m(v.remaining))+(v.remaining?line('可申请 '+m(v.collectible),true):''),tag(v.state)+
-     (v.disputed.length?line('争议 '+v.disputed.length+' 笔',true):''),
+    line(m(v.total)),line(m(v.confirmedAmount)),line(m(v.paid))+(v.advance?line('含抵用 '+m(v.advance),true):''),
+    line(m(v.remaining))+(v.remaining?line('可申请 '+m(v.collectible),true):''),
+    v.disputed.length?line(m(v.disputedAmount))+line('争议 '+v.disputed.length+' 笔',true):v.open?line(m(versionAmount(b)))+line('待确认',true):'—',tag(v.state),
     button(v.state==='已收清'?'详情':'核对','open',b.id,'link')];
   });
   if(status==='待核对')for(const {o,issue,settlement} of issues)rows.push([line(o.customer)+line(o.clientTerms?.contract||o.contract||'合同待核',true),
-   line(o.billingPeriod||'账期待核')+line(o.id,true),line(issue),money(F.sale(o),o.currency),money(F.received(ctx.f,o),o.currency),
-   money(F.due(ctx.f,o),o.currency),tag('待核对'),link('核对','air-settlement.html?'+(settlement?'id='+u(settlement):'order='+u(o.id)))]);
+   line(o.billingPeriod||'账期待核')+line(o.id,true),line(issue)+(settlement?source(settlement):''),money(F.sale(o),o.currency),'—',money(F.received(ctx.f,o),o.currency),
+   money(F.due(ctx.f,o),o.currency),'—',tag('待核对'),ctx.data.orders.some(r=>r.id===o.id)?link('订单详情','../tour/air-order-detail.html?id='+u(o.id)):'—']);
   const tools=(customer?link(customer.name+' ×','air-bills.html'):'')+(filtered.length?button('导出清单','export-list'):'');
-  const panel=filter+tabs(groups,status,'status')+table(['结算客户 / 合同','账期 / 账单号','订单 / 结算','本期金额','已收金额','未收 / 可申请','账单状态','操作'],rows,[null,161,105,141,129,148,100,88],'当前条件下没有账单')+
+  const panel=filter+tabs(groups,status,'status')+table(['结算客户 / 合同','账期 / 账单号','订单 / 结算','本期应收','客户已确认','已收金额','未收 / 可申请','待确认 / 争议','账单状态','操作'],rows,[null,126,85,90,90,94,105,94,84,88],'当前条件下没有账单')+
     '<div class="ab-foot">共 '+filtered.length+' 份账单'+(issues.length?'　'+(status==='待核对'?issues.length+' 笔订单待核对':button('另有 '+issues.length+' 单待核对','status','待核对','link')):'')+'</div>';
-  root.innerHTML=AirList.html(head('客户账单',tools)+'<div class="ab-surface">'+panel+'</div>');
+  root.innerHTML=AirList.html(head('客户对账',tools)+'<div class="ab-surface">'+panel+'</div>');
   $('#bill-search input').onkeydown=e=>{if(e.key==='Enter')searchList();};
  }
  function searchList(){
@@ -103,32 +103,72 @@
   for(const el of root.querySelectorAll('#bill-search [name]'))set(el.name,el.value.trim());
   render();
  }
+ // 一张账单可同时有原票和二次结算。增、减分别按已结算明细合计，仅解释本期应收。
+ function adjustments(v){
+  const entries=v.rows.flatMap(r=>r.items.filter(i=>i.adjustment));
+  const total=positive=>F.sum(entries.filter(i=>positive?i.amount>0:i.amount<0).map(i=>i.amount));
+  return {added:total(true),reduced:total(false)};
+ }
+ function adjustmentText(v){
+  const {added,reduced}=adjustments(v);
+  return [added?'二次结算增加 '+money(added,v.b.currency):'',reduced?'二次结算减少 '+money(-reduced,v.b.currency):''].filter(Boolean).join('　');
+ }
+ const versionAmount=b=>F.sum(b.versions.at(-1).rows.map(r=>r.amount));
+ function itinerary(r){
+  const o=ctx.db.orders.find(o=>o.id===r.orderId)||getOrder(r.orderId);
+  const legs=o?.legs||[];
+  const trip=legs.map(l=>line([l.date,l.flight].filter(Boolean).join(' ')||'乘机日待核')+
+    line([l.from,l.to].filter(Boolean).join(' → '),true)).join('');
+  const tickets=r.tickets.filter(Boolean);
+  const numbers=tickets.map(t=>line(t,true)).join('')||line('原票号待核',true);
+  if(legs.length<2&&tickets.length<2)return (trip||line('行程待核'))+numbers;
+  return '<details class="bill-trip"><summary>'+E((legs[0]?.date||'乘机日待核')+' · '+legs.length+' 段 / '+tickets.length+' 张票')+'</summary>'+trip+numbers+'</details>';
+ }
+ function changeEvidence(c){
+  const original=ctx.db.changes.find(x=>x.id===c.id);
+  const text=original?.type||c.type;
+  const reason=original?[original.reason,original.evidence].filter(Boolean).join(' · '):'';
+  return '<br>'+(original?link(text+' '+c.id,'../tour/air-changes.html?id='+u(c.id)):E(text+' '+c.id))+(reason?line(reason,true):'');
+ }
  function lineDetail(v){
   const m=n=>money(n,v.b.currency);
   const partial=v.disputed.length>0&&v.disputed.length<v.rows.length;
   const toggle=partial?'<div class="bill-focus">'+line('争议 '+v.disputed.length+' 笔 · '+m(v.disputedAmount))+
    button(showDisputes?'查看全部明细':'只看争议订单','disputes','','link')+'</div>':'';
-  const rows=(partial&&showDisputes?v.disputed:v.rows).map(r=>{
-   const refs=r.items.map(i=>source(i.settlement)+line((i.adjustment?'调整':'原结算')+' · 第 '+i.version+' 版 · '+i.period,true)+
+  const groups=new Map();
+  for(const r of partial&&showDisputes?v.disputed:v.rows){
+   const key=r.group||'';
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(r);
+  }
+  const row=r=>{
+   const refs=r.items.map(i=>source(i.settlement)+line((i.adjustment?'二次结算':'原结算')+' · 第 '+i.version+' 版 · '+i.period,true)+
     (i.adjustment?line('本期增减 '+(i.amount>0?'+':'')+m(i.amount),true)+(i.original!==i.settlement?source(i.original):''):'')+
-    i.changes.map(c=>'<br>'+link(c.type+' '+c.id,'../tour/air-changes.html?id='+u(c.id))).join('')).join('<br>');
-   return [orderLink(r.orderId)+line(r.group||'散客票',true)+line(r.passengers.join('、'),true),refs,
-    r.tickets.map(x=>line(x)).join('')||'待核',m(r.amount),line(m(r.paid))+(r.advance?line('预收抵用 '+m(r.advance),true):''),
+    i.changes.map(changeEvidence).join('')).join('<br>');
+   return [orderLink(r.orderId)+line(r.passengers.join('、'),true),refs,
+    itinerary(r),m(r.amount),line(m(r.paid))+(r.advance?line('预收抵用 '+m(r.advance),true):''),
     line(m(r.remaining))+(r.offset?line('跨期抵减 '+m(r.offset),true):'')+
      (r.confirmation.state==='已确认'&&r.remaining>0?line(r.available?'可申请 '+m(r.available):r.requests.some(A.active)?'已有收款申请':'待核余额',true):''),
     tag(r.confirmation.state)+(r.issue||r.confirmation.reason?line(r.issue||r.confirmation.reason,true):'')+
     (r.confirmation.version?line('第 '+r.confirmation.version+' 版',true):'')];
-  });
-  return toggle+(v.stale?notice('原结算已变更，请重新出账后登记客户确认。'):'')+table(['订单 / 团号 / 乘客','结算依据','原票号','本期金额','已分配','未收金额','客户确认'],rows,null,'原结算已变化，请查历史版本并核对业务归属')+
+  };
+  const details=[...groups].map(([key,items])=>'<details class="bill-group" open><summary>'+
+   E((key?'委托团 '+key:'散客票')+' · '+items.length+' 单')+'<strong>'+m(F.sum(items.map(r=>r.amount)))+'</strong></summary>'+
+   table(['订单 / 乘客','结算与退补依据','乘机日 / 行程 / 原票号','本期金额','已分配','未收金额','客户确认'],items.map(row),null)+'</details>').join('');
+  return toggle+(v.stale?notice('原结算已变更，请重新出账后登记客户确认。'):'')+
+   (details||blank('原结算已变化，请查历史版本并核对业务归属'))+
    (v.offset?notice('本期未收已扣除后续账期抵减 '+m(v.offset)+'。抵减金额不计入现金到账。'):'');
  }
  function records(v){
   const m=n=>money(n,v.b.currency);
-  return section('收款申请',table(['收款申请','确认版本','申请金额','已认款','未收','进度','操作'],v.requested.map(p=>[
-    E(p.id),E(p.billVersions.map(n=>'第 '+n+' 版').join('、')),m(F.sum(p.lines.map(l=>l.amount))),m(p.received),m(F.round(F.sum(p.lines.map(l=>l.amount))-p.received)),tag(p.state),collection(p,A.active(p)?'办理收款':'查看记录')
+  const refunds=ctx.f.refunds.filter(x=>v.rows.some(r=>r.orderId===x.orderId&&r.receipts.includes(x.receipt)));
+  return section('收款申请',table(['收款申请','确认版本','申请金额','已认款','未收','进度'],v.requested.map(p=>[
+    collection(p),E(p.billVersions.map(n=>'第 '+n+' 版').join('、')),m(F.sum(p.lines.map(l=>l.amount))),m(p.received),m(F.round(F.sum(p.lines.map(l=>l.amount))-p.received)),tag(p.state)
   ]),null,'尚未生成收款申请'))+section('到账分配',table(['原水单','订单 / 团号','认款单','分配金额','收款类型'],v.rows.flatMap(r=>r.allocations.map(a=>[
    receipt(a.receipt),orderLink(r.orderId)+line(r.group,true),E(a.id),m(a.amount),line(a.kind)+line(a.transfer,true)
-  ])),null,'暂无已确认分配'));
+  ])),null,'暂无已确认分配'))+
+   (refunds.length?section('原款退款记录',table(['退款单','原水单','订单号','退款金额','退款进度'],
+    refunds.map(x=>[E(x.id),receipt(x.receipt),orderLink(x.orderId),m(x.amount),tag(x.state)]),null)):'');
  }
  function versions(v){
   const b=v.b;
@@ -144,7 +184,7 @@
    '<ul class="ab-history">'+b.history.map(h=>'<li>'+line(h.text)+line(h.at+' · '+h.by,true)+'</li>').join('')+'</ul>';
  }
  function detail(v){
-  const {b}=v,m=n=>money(n,b.currency),o=getOrder(v.rows[0]?.orderId),c=o&&client.find(c=>C.matches(c,o));
+  const {b}=v,m=n=>money(n,b.currency);
   const actions=[];
   const x=b.versions.at(-1),newIssue=!!x&&v.confirmed.length>0;
   if(!v.issue&&v.open){
@@ -155,16 +195,18 @@
    actions.push(button(newIssue?'补出 '+v.pending.length+' 笔并导出':x?'重新出账并导出':'出账并导出','issue','',v.ready.length?'secondary':'primary'));
   }
   if(v.ready.length)actions.push(button('生成收款申请','prepare','',v.open?'secondary':'primary'));
-  if(sheet!=='收款与分配'&&v.activeRequests.length){
-   actions.push(v.activeRequests.length===1?collection(v.activeRequests[0],'办理收款'):button('查看 '+v.activeRequests.length+' 份收款申请','tab','收款与分配'));
-  }
+  if(sheet!=='收款与分配'&&v.activeRequests.length)actions.push(button('查看 '+v.activeRequests.length+' 份收款申请','tab','收款与分配'));
   const info='<div class="bill-customer"><h2>'+E(b.customer)+'</h2>'+tag(v.state)+E(b.contract)+
    (b.contractVersion?' · 第 '+E(b.contractVersion)+' 期':'')+'<span>'+E(b.company)+'</span><span>'+E(b.currency)+'</span>'+
    '<span>'+contractRule(b)+'</span>'+
-   (c?link('客户全部账款','../tour/air-customers.html?id='+u(c.id)+'&view='+u('账单与款项')+'&fromBill='+u(b.id)+'&returnQuery='+u(q.toString())):'')+'</div>';
-  const total='<div class="bill-figures">'+[['本期金额',v.total],['客户已确认',v.confirmedAmount],['已收款',v.paid],['未收余额',v.remaining],['可申请收款',v.collectible]].map(([label,n])=>'<div>'+E(label)+'<strong>'+m(n)+'</strong></div>').join('')+'</div>';
-  const scope=[];
-  if(!v.issue&&v.open)scope.push('第 '+x.number+' 版待确认 '+x.rows.length+' 笔，合计 '+m(F.sum(x.rows.map(r=>r.amount))));
+    '</div>';
+  const outstanding=F.sum(v.activeRequests.map(p=>F.round(F.sum(p.lines.map(l=>l.amount))-p.received)));
+  const waiting=v.open?['第 '+x.number+' 版待确认',versionAmount(b)]:v.disputed.length?['争议金额',v.disputedAmount]:
+   v.pending.length&&!v.issue?[newIssue?'待补出账':'待出账',v.pendingAmount]:['争议金额',v.disputedAmount];
+  const figures=[['本期应收',v.total],['客户已确认',v.confirmedAmount],waiting,['已申请未收',outstanding],['已收款',v.paid],['未收余额',v.remaining],['可申请收款',v.collectible]];
+  const total='<div class="bill-figures">'+figures.map(([label,n])=>'<div>'+E(label)+'<strong>'+m(n)+'</strong></div>').join('')+'</div>';
+  const scope=[adjustmentText(v)].filter(Boolean);
+  if(!v.issue&&v.open)scope.push('第 '+x.number+' 版'+(newIssue?'仅补出':'待确认')+' '+x.rows.length+' 笔'+(newIssue?'，此前已确认的订单不重复出账':''));
   else if(!v.issue&&v.pending.length&&x)scope.push((newIssue?'待补出':'待重新出账')+' '+v.pending.length+' 笔，合计 '+m(v.pendingAmount));
   if(v.ready.length)scope.push('可申请 '+v.ready.length+' 笔');
   if(v.activeRequests.length)scope.push('办理中 '+v.activeRequests.length+' 份收款申请');
@@ -207,7 +249,7 @@
   const details='<details id="bill-lines"><summary>查看本版 '+x.rows.length+' 笔明细</summary>'+
    '<div id="bill-rows"><input type="search" id="bill-find" aria-label="筛选本版明细" placeholder="订单 / 团号 / 乘客 / 票号">'+
    '<div id="bill-options">'+rows+'<div id="bill-no-match" class="ab-empty" hidden>没有符合条件的明细</div></div></div></details>';
-  const header=billHeading(b)+'<div id="bill-reply" aria-live="polite"></div>';
+  const header=billHeading(b)+line('第 '+x.number+' 版 · 本次核对 '+x.rows.length+' 笔 · '+money(versionAmount(b),b.currency))+'<div id="bill-reply" aria-live="polite"></div>';
   const form='<div class="ab-grid"><label class="ab-field"><span>客户回复</span>'+pick('method','客户回复',choices,'全部确认')+'</label>'+
    field('date','确认日期',F.today(),'date')+'</div>';
   const proof=section('客户确认件','<div class="ab-grid">'+field('by','客户确认人','王经理（演示）')+
@@ -299,8 +341,11 @@
    case 'close':return close();
    case 'issue':{recheck(action);showDisputes=false;const x=A.issue(ctx.f,view);save();exportVersion(x);break;}
    case 'download':return exportVersion(view.versions.find(v=>v.number===Number(id)));
-   case 'export-list':return download('客户账单清单',[['账单号','收款公司','客户','合同','账期','币种','账单金额','已确认','已收','未收','可申请收款','争议笔数','状态'],
-    ...filtered.map(v=>[v.b.id,v.b.company,v.b.customer,v.b.contract,v.b.period,v.b.currency,v.total,v.confirmedAmount,v.paid,v.remaining,v.collectible,v.disputed.length,v.state])]);
+   case 'export-list':return download('客户账单清单',[['账单号','收款公司','客户','合同','账期','币种','本期应收','客户已确认','已收','未收','可申请收款','争议笔数','状态','争议金额','二次结算增加','二次结算减少'],
+    ...filtered.map(v=>{
+     const {added,reduced}=adjustments(v);
+     return [v.b.id,v.b.company,v.b.customer,v.b.contract,v.b.period,v.b.currency,v.total,v.confirmedAmount,v.paid,v.remaining,v.collectible,v.disputed.length,v.state,v.disputedAmount,added,-reduced];
+    })]);
    case 'proof':{
     const v=view.versions.find(x=>x.number===Number(id)),a=document.createElement('a');
     a.href='data:application/octet-stream;base64,'+sessionStorage.getItem(v.attachment);a.download=v.filename;a.click();return;

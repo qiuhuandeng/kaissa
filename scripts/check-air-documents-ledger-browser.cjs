@@ -33,7 +33,7 @@ async function run(browser){
   }
  };
  async function approve(kind,key,reject=false){
-  await click('a[href*="approvals.html?business=air"][href*="'+key+'"]');
+  await go('approval/approvals.html?business=air&kind='+kind+'&id='+key);
   await ab('decision',kind+'|'+key+'|'+(reject?'退回':'通过'));
   if(!reject){
    await ab('review',kind+'|'+key);
@@ -86,17 +86,17 @@ async function run(browser){
   await save();
  }
  try{
-  await go('tour/air-order-detail.html?id=HF13-01');await ao('tab','收付款');await byName('核对本单发票');
+  await go('tour/air-order-detail.html?id=HF13-01');await ao('tab','收付款');await go(inv+'&order=HF13-01');
   await az('request');
   await p.locator('[data-source="ORDER-HF13-02"] [type=checkbox]').check();
   assert.match(await text('#az-summary'),/已选2单合计5,000.00CNY/);await shot('01-combine');await save();
   const blue=(await read()).invoices[0];
   assert.equal(blue.amount,5000);assert.deepEqual(blue.items.map(x=>x.amount),[2000,3000]);
   await az('invoice',blue.id);await approveInvoice('FP-XP-01',true);
-  console.log('PASS 订单内合开 2,000 和 3,000，审批中心复核后回填同一号码');
+  console.log('PASS 按订单合开 2,000 和 3,000，审批中心复核后回填同一号码');
   const cid=await create('退票','HF13-02'),c=await business(cid);
   assert.equal(c.saleDelta,-500);assert.equal(c.effective,true);
-  await byName('核对退改后开票');await az('source');await az('invoice',blue.id);await az('red');
+  await go(inv+'&order=HF13-02');await az('source');await az('invoice',blue.id);await az('red');
   assert.equal(await p.locator('[data-source="ORDER-HF13-01"] [data-amount]').isDisabled(),true);
   assert.equal(await p.locator('[data-source="ORDER-HF13-02"] [data-amount]').inputValue(),'500');
   await fit();await shot('02-red');await save();
@@ -124,7 +124,7 @@ async function run(browser){
   assert.match(await text(),/20,000/);
   console.log('PASS 分次收回 8,000 和 12,000，拦截重复、退回再补正，已付仍为 5,000');
   const settlement='HFJS20261017002';
-  await go('finance/air-settlement.html?id='+settlement);await ab('tab','结算记录');await byName('核算准备');
+  await go('finance/air-settlement.html?id='+settlement);await ab('tab','结算记录');await go(nc+'&source=settlement%3A'+settlement);
   await makeVoucher();
   const v=(await read()).vouchers[0];
   assert.equal(v.source,settlement);assert.equal(v.entries[0].amount,8100);
@@ -148,7 +148,7 @@ async function run(browser){
   const internal=async()=>(await db()).settlements.find(s=>s.id==='HFJS12-T30');
   const delivery=(await internal()).delivery;
   assert.equal(delivery.state,'已送达');assert.equal((await internal()).pushed,false);
-  await ab('tab','结算记录');await byName('核算准备');await makeVoucher();
+  await ab('tab','结算记录');await go(nc+'&source=settlement%3AHFJS12-T30');await makeVoucher();
   await az('validate');assert.match(await text('#az-error'),/内部/);
   await az('edit-voucher');await select('internal','已核对');await save();
   await az('validate');await az('push');await result('成功','NC-HF13-003');
@@ -158,19 +158,19 @@ async function run(browser){
   assert.match(await text('#az-body'),/内部供票开票政策待财务确认/);
   assert.equal(await p.locator('[data-az=request-source]').count(),0);
   console.log('PASS 内部送达独立于凭证，须核内部往来，成功后供票送达记录原样保留');
-  await go('finance/air-reconciliation.html');await byName('外采对账');
+  await go('finance/air-reconciliation.html');await byName('供应商账单');
   await click('[data-rec-open="HFGYDZ003"]');await click('[data-rec-action="respond"]');
-  await byName('核对成本票');await az('source');assert.match(await text('#az-body'),/HFGYDZ003已确认/);
+  assert.equal(await p.getByText('核对成本票',{exact:true}).count(),0);await go(inv+'&purchase=HF10-AP01');await az('source');assert.match(await text('#az-body'),/HFGYDZ003已确认/);
   await az('receive-source');await p.locator('[data-source="PURCHASE-HF10-AP01"] [data-amount]').fill('6000');await save();
   await go('finance/air-reconciliation.html');
-  await click('.page-tab[href*="supplier-reconciliation.html?air=1"]');
-  await p.waitForURL('**/tour/supplier-reconciliation.html?air=1');
+  await byName('供应商账单');
   assert.equal(await text('.nav-item.active'),'采购对账');
-  assert.match(await text('.breadcrumb'),/航服中心.*结算对账.*采购对账.*外采对账/);
+  assert.match(await text('.breadcrumb'),/航服中心.*结算与对账.*采购对账$/);
+  assert.equal(await p.locator('.page-tab[href*="supplier-reconciliation.html?air=1"]').count(),0);
   await click('[data-rec-open="HFGYDZ003"]');
   assert.match(await text('.rec-overlay.show'),/部分收回.*6,000.00.*4,000.00/);
   await shot('09-statement','.rec-related');
-  await byName('按原单请款');await click('[data-af=ap-detail][data-id="HF10-AP01"]');
+  await go('finance/air-funds.html?tab=付款办理&keyword=HF10-AP01');await click('[data-af=ap-detail][data-id="HF10-AP01"]');
   assert.match(await text(),/部分收回/);
   console.log('PASS 确账结果、收票 6,000 元与原付款依据，余 4,000 元');
   await go(nc+'&scope=funds&keyword=BANK-HF10-PAY');await ap('source');await makeVoucher();

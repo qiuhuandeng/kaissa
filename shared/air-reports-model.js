@@ -68,7 +68,7 @@ function profitRows(ctx){
   if(!lines.length)continue;
   const parent=s.parent?b.settlements.find(p=>p.id===s.parent&&p.company===s.company&&p.currency===s.currency):null;
   const scope=s.state==='已作废'?'已作废':s.parent&&(!parent||parent.state==='已作废'||!parent.versions?.length)?'来源待核':s.state==='已结算'?'已确认':'待确认';
-  rows.push({id:s.id,date:validPeriod(period)?period+'-01':'',company:s.company,currency:s.currency,partner:s.customer,group:s.group||'',search:join(lines.map(x=>x.orderId)),scope,cells:[validPeriod(period)?period:'期间待核',s.id,s.group||s.customer,t.sale,t.cost,t.profit,confirmed?.confirmedProfit??null,s.state,s.parent?'补充调整 / '+s.parent:s.revision?'修订中，确认金额取原版本':'原结算']});
+  rows.push({id:s.id,date:validPeriod(period)?period+'-01':'',company:s.company,currency:s.currency,partner:s.customer,group:s.group||'',search:join(lines.map(x=>x.orderId)),scope,cells:[validPeriod(period)?period:'期间待核',s.id,s.group||s.customer,t.sale,t.cost,t.profit,confirmed?.confirmedProfit??null,s.state,s.parent?'二次结算 / '+s.parent:s.revision?'修订中，确认金额取原版本':'原结算']});
  }
  for(const p of c.projects.filter(p=>p.state!=='筹备中')){
   const v=p.settlement.versions?.at(-1),t=p.settlement.state==='已确认'&&v?v.totals:C.totals({...p,adjustments:[]}),period=p.settlement.state==='已确认'&&v?v.period:p.settlement.period;

@@ -60,9 +60,12 @@ async function run(browser){
   assert.equal(await p.locator('[data-ao=issue],[data-ad=order]').count(),0);await shot('02-held');
   await go(refill);await ai('new');await upload('重复.xlsx',[cash]);await ai('apply');
   assert.match(await layer(),/重复跳过/);await p.getByRole('button',{name:'原批次',exact:true}).click();
-  assert.equal(p.url(),original);await p.locator('.ai-records a').getByText('核款',{exact:true}).click();
-  await p.waitForURL(/air-order-detail/);await ao('collect-order');await p.selectOption('#af-drawer [name=collectionMethod]','二维码');
-  await af('collection-submit');await p.locator('#af-drawer a[href*="collection="]').last().click();
+  assert.equal(p.url(),original);assert.equal(await p.locator('.ai-records a').getByText('核款',{exact:true}).count(),0);
+  await p.locator('.ai-records a').getByText(id,{exact:true}).first().click();
+  await p.waitForURL(/air-order-detail/);await ao('tab','收付款');await ao('collect-order');await p.selectOption('#af-drawer [name=collectionMethod]','二维码');
+  await af('collection-submit');
+  const collection=await p.locator('#af-body dt:text-is("申请单号") + dd').innerText();
+  await go('../finance/air-funds.html?collection='+encodeURIComponent(collection));
   await p.waitForURL(/air-funds.html/);await af('pay-result');await af('save-pay');
   await p.locator('[data-original-order="'+id+'"]').click();await p.waitForURL(/air-order-detail/);
   await ao('tab','名单出票');assert.doesNotMatch(await p.innerText('#air-orders-app'),/已出票待核款/);
@@ -178,7 +181,7 @@ async function run(browser){
   assert.deepEqual(await p.locator('.dropdown-item:is([data-ati=open],[data-ad=start])').allTextContents(),['订座资料建单','BSP日报导入','供应商确认单']);
   await go('air-import.html');
   assert.equal(await p.locator('[data-ai=category][data-id="PDF账单"],[data-ati=open][data-id=pdf]').count(),0);
-  const route=await p.getByRole('link',{name:'BSP账单对账',exact:true}).getAttribute('href');
+  assert.equal(await p.getByRole('link',{name:'BSP账单对账',exact:true}).count(),0);
   const source=kind=>click('ati','source',kind);
   await go('air-import.html?assist=screen');
   assert.match(await layer(),/未连接真实白屏/);await p.keyboard.press('Escape');
@@ -217,7 +220,7 @@ async function run(browser){
   const count=()=>p.evaluate(()=>AirOrders.load().transactions.length),transactions=await count();
   await go('air-import.html?tab='+encodeURIComponent('PDF账单'));
   assert.match(await p.innerText('#air-orders-app'),/暂无符合条件的历史预核记录/);
-  assert.equal(await p.getByRole('link',{name:'BSP账单对账',exact:true}).getAttribute('href'),route);
+  assert.equal(await p.getByRole('link',{name:'BSP账单对账',exact:true}).count(),0);
   const record=await p.evaluate(({ticket,id})=>{
    const d=AirOrders.load(),r={kind:'pdf',version:2,id:'IATA-20261017',meta:{period:'2026年10月第2期',account:'BSP结算账户',currency:'CNY'},
     savedAt:'2026-10-17T05:00:00Z',time:'2026/10/17 13:00',file:'账期.pdf',fileNote:'文件未解析，按页面资料预核',
@@ -234,11 +237,12 @@ async function run(browser){
   assert.equal(await p.locator('#ao-layer input,[data-ati=save]').count(),0);
   await shot('11-history');await click('ati','finish');assert.equal(await p.inputValue('#ai-query'),ticket);
   assert.deepEqual(await p.evaluate(()=>AirOrders.load().ticketIntakes[0]),record);assert.equal(await count(),transactions);
-  await ai('statement');await p.locator('#ao-layer-footer a').click();await p.waitForURL(/air-reconciliation/);
+  await ai('statement');assert.equal(await p.locator('#ao-layer-footer a').count(),0);await click('ati','finish');
+  await p.goto(new URL('../finance/air-reconciliation.html?kind=BSP账单',p.url()).href);
   assert.equal(new URL(p.url()).searchParams.get('kind'),'BSP账单');
   await click('ar','detail','HFDZ20261017001');await click('ar','import');
   assert.equal(await p.locator('#ar-body input[type=file]').count(),1);
-  pass('历史预核按原票及订单查只读结果，返回保留查询，正式账单进入采购对账导入');
+  pass('历史预核只读且不跳页，正式账单仅在采购对账导入');
   assert.deepEqual(errors,[]);
  }finally{await p.close();}
 }

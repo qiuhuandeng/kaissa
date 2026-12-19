@@ -31,9 +31,9 @@ async function run(browser){
   await p.screenshot({path:path.join(process.env.AIR_EVIDENCE,name+'.png'),animations:'disabled'});
  }
  try{
-  await go(desk+'?kind=平台订单');await ar('new');await ar('create');await ar('import');
+  await go(desk+'?kind=平台订单');await ar('new');
   await width(768);await width(1440);await shot('01-import');await ar('apply-import');
-  await has(/本批自动对应4笔.*本期待处理1行/,'#ar-body');await close();
+  await has(/本批自动对应4笔.*本期待处理1行/,'#ar-body');await ar('open-sheet');
   await has(/1,000.00.*10,000.00.*4,000.00.*500.00.*3,500.00.*2,000.00.*5,500.00/);
   await shot('02-balance');
   for(const ref of ['BANK-HF10-PT','BANK-RETURN-10','CA-RF-10']){
@@ -44,15 +44,17 @@ async function run(browser){
   await result('未提结算');await p.fill('#ar-line-search','ca-hf10-01');await ar('find-line');
   assert.equal(await p.locator('[data-ar=line]').count(),1);await ar('line');
   assert(!await visible('resolve'));await has(/尚无已提交/,'#ar-body');await shot('04-unsubmitted');
-  await link('核对应结业务');await click('[data-ab=create-settlement]');
+  assert.doesNotMatch(await text('#ar-body'),/核对应结业务/);
+  const backToSheet=p.url();
+  await close();await go('finance/air-settlement.html?order=HFPT10-01');await click('[data-ab=create-settlement]');
   await has(/EU-PT10/);await has(/3,500.00/);
   const sid=new URL(p.url()).searchParams.get('id');assert(sid);
-  await click('#ab-drawer-footer [data-ab=back]');await link('返回本期对账');await p.waitForSelector('#ar-drawer.show');assert(!await visible('resolve'));
+  await go(backToSheet);await ar('line');assert(!await visible('resolve'));
   assert.equal(await p.inputValue('#ar-line-filter'),'未提结算');
   assert.equal(await p.inputValue('#ar-line-search'),'ca-hf10-01');
-  await link('核对应结业务');await click('[data-ab=submit-settlement]');
+  await close();await go('finance/air-settlement.html?id='+sid);await click('[data-ab=submit-settlement]');
   await has(/审核中/);await shot('05-submitted');
-  await click('#ab-drawer-footer [data-ab=back]');await link('返回本期对账');await p.waitForSelector('#ar-drawer.show');
+  await go(backToSheet);await ar('line');
   assert((await text('#ar-body')).includes(sid));await shot('06-back');
   await ar('resolve');assert.equal(await p.locator('[data-ar=line]').count(),0);
   await ar('reset-line');await row('CA-PAY-10');await has(/结算资料已补/,'#ar-body');await close();
@@ -60,25 +62,29 @@ async function run(browser){
   await go('data/order-report-details.html?business=air&report=platform');await has(/平台资金/,'#air-reports-app');
   assert((await text('#air-reports-app')).includes(sid));
   console.log('PASS 平台扣退、资金免填、漏提筛选、草稿仍待提、原结算返回和只读报表');
-  await go(desk);await ar('new');await ar('create');await ar('import');
-  await click('[data-ar=amend]');await fill('amount',1480);await ar('amended');await ar('apply-import');await close();
+  // 另起演示账套，保留日报原票，清空同一期的预置对账结果。
+  await p.evaluate(()=>{const R=AirReconciliation,d=R.seed();d.sheets=d.sheets.filter(x=>x.kind!=='BSP账单');R.save(d);});
+  await go(desk);await ar('new');
+  await click('[data-ar=amend]');await fill('amount',1480);await ar('amended');await ar('apply-import');await ar('open-sheet');
   await row('9991234567899');await has(/对应候选.*1,380.00.*100.00/,'#ar-body');
   await width(768);await width(1024);await width(1440);await ar('match');
-  await has(/金额差异/,'#ar-body');assert(!await visible('resolve'));await close();
+  await has(/金额差异/,'#ar-body');assert(await visible('resolve'));await close();
   await result('待处理');await p.fill('#ar-line-search','HF20261017007');await p.press('#ar-line-search','Enter');await ar('line');
-  await link('核对原票');await p.waitForSelector('[data-ai=record-correction]');await fill('ref','GZ-BSP-100');await shot('07-original');
-  await click('[data-ai=record-correction]');await p.waitForSelector('#ar-drawer.show');
-  assert.equal(await p.inputValue('#ar-line-search'),'HF20261017007');await has(/原票复查结果.*GZ-BSP-100/,'#ar-body');await shot('08-proof');
-  await ar('resolve');assert.equal(await p.locator('[data-ar=line]').count(),0);await ar('reset-line');
+  assert.equal(await p.locator('#ar-body a:has-text("核对原票")').count(),0);
+  await has(/原票复查/,'#ar-body');await fill('proofRef','GZ-BSP-100');await shot('07-original');
+  await ar('resolve');assert.equal(await p.locator('[data-ar=line]').count(),0);
+  assert.equal(await p.inputValue('#ar-line-search'),'HF20261017007');
+  await ar('reset-line');await row('9991234567899');await has(/原票复查结果.*GZ-BSP-100/,'#ar-body');await shot('08-proof');await close();
   await has(/1,480.00.*1,380.00.*100.00.*GZ-BSP-100/);
   const download=p.waitForEvent('download');await ar('export-detail');
   assert.match(fs.readFileSync(await(await download).path(),'utf8'),/GZ-BSP-100.*HF20261017007/);
   await ar('line');await ar('unmatch');await has(/历次差异依据.*GZ-BSP-100/);
-  console.log('PASS 同票差额人工确认、回原票补证、筛选返回、导出及撤销后留痕');
-  await go(desk+'?kind=平台订单');await ar('new');await fill('period','同订单异流水');await ar('create');await ar('import');
-  await click('[data-ar=amend][data-id="1"]');await fill('ref','CA-ALT');await ar('amended');await ar('apply-import');await close();
+  console.log('PASS 同票差额人工确认、原地登记原票凭据、筛选返回、导出及撤销后留痕');
+  await p.evaluate(()=>{const R=AirReconciliation,d=R.load();d.sheets=d.sheets.filter(x=>x.account!=='P10');R.save(d);});
+  await go(desk+'?kind=平台订单');await ar('new');
+  await click('[data-ar=amend][data-id="1"]');await fill('ref','CA-ALT');await ar('amended');await ar('apply-import');await ar('open-sheet');
   await row('CA-ALT');await has(/同订单流水号不同.*CA-PAY-10/,'#ar-body');await ar('match');await has(/金额一致/);
-  await ar('back');await link('外采对账');await click('[data-rec-action=air-sources]');
+  await ar('back');await link('供应商账单');await click('[data-rec-action=air-sources]');
   await p.waitForSelector('.rec-overlay.show');await shot('09-contracts');
   await p.fill('#recAirFind','ag-hf10');
   assert.equal(await p.locator('.rec-air-source:visible').count(),3);

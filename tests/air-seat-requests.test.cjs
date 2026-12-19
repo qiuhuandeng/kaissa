@@ -134,7 +134,7 @@ test('结果不完整时不留虚假待退和变更记录，也不改库存和�
   assert.deepEqual(r.payments,before.payments);assert.equal(r.logs.length,before.logs.length+1);
   assert.throws(()=>M.confirmChange(r,x.id,x.evidence));
 });
-test('已登记待退或已分配的席位不能再次扣减，供应商拒绝变更后可以重新办理',()=>{
+test('已登记待退或已分配的席位不能再次扣减，供应商拒绝变更后可以重新办理',t=>{t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-19T12:00:00+08:00')});
   const r=M.seed()[1];M.allocate(r,{kind:'部门额度',name:'日本产品部',company:r.company,qty:30});
   const pending=M.requestReturn(r,5,'待供应商处理');
   assert.throws(()=>M.requestReturn(r,6,'超出','','',{evidence:'回执'}));

@@ -47,31 +47,75 @@ function availableGroups(){
 }
 function hasSource(o){return !!(o.sourceOrder||o.sourceOrders?.length);}
 function teamClearQuote(o){Object.assign(o,{bookingPnr:'',bookingAirlineNo:'',account:'',fare:'',tax:'',cost:'',sale:'',service:0,other:0,priceBasis:'',installments:[],supplierConfirmed:false,received:0,credit:{valid:false,limit:0,used:0,until:''}});}
-function teamReset(o){teamClearQuote(o);Object.assign(o,{group:'',sourceOrder:'',sourceOrders:[],department:'',customer:'',seat:'',seatRequest:'',supplier:'',carrier:'',legs:[leg('L1','','','','')],people:[],tickets:[],roster:{sourceVersion:1,claimed:0,accepted:0,pending:null}});}
+function teamReset(o){teamClearQuote(o);delete o.coveredTravelers;delete o.requestedSale;Object.assign(o,{group:'',sourceOrder:'',sourceOrders:[],department:'',customer:'',seat:'',seatRequest:'',supplier:'',carrier:'',legs:[leg('L1','','','','')],people:[],tickets:[],roster:{sourceVersion:1,claimed:0,accepted:0,pending:null}});}
 function teamMode(o,mode){if(!['按团期','按销售订单','外部委托'].includes(mode))throw Error('请选择建单来源');teamReset(o);Object.assign(o,{teamSourceMode:mode,customerType:mode==='外部委托'?'同行':'内部',source:'航司平台',terms:'预付'});}
 function teamRequest(o){const g=teamGroups.find(g=>g.id===o.group),s=seats.find(s=>s.id===g?.seat);return s?s.from+' → '+s.to+'，'+s.date+'出发 / '+s.back+'返回，'+o.people.length+'人':'';}
-function teamSelectOrders(o,ids){
+// 按原销售单和旅客识别，联运与往返分段核对。修改本单时排除它自己。
+function sameFlight(a,b){
+  return !!(a.date&&a.from&&a.to&&a.date===b.date&&a.from===b.from&&a.to===b.to&&(!a.flight||!b.flight||a.flight===b.flight));
+}
+function coverage(o,sale,orders=[]){
+  const others=orders.filter(x=>x.id!==o.id&&x.type==='团队票'&&x.customerType==='内部'&&x.company===o.company&&x.group===o.group&&!['已取消','已作废'].includes(x.state));
+  const legs=o.legs.filter(l=>!l.additional);
+  return sale.people.map(p=>{
+    const booked=others.filter(x=>x.people.some(y=>y.id===p.id&&(y.sourceOrder||x.sourceOrder)===sale.id));
+    const remaining=legs.filter(l=>!booked.some(x=>x.legs.some(b=>legHasPerson(b,p.id)&&sameFlight(b,l))));
+    return {p,remaining,booked:booked.filter(x=>x.legs.some(b=>legHasPerson(b,p.id)&&legs.some(l=>sameFlight(b,l))))};
+  });
+}
+function teamSelectOrders(o,ids,orders=[]){
   const rows=teamSales.filter(s=>ids.includes(s.id)&&s.group===o.group);
   if(rows.length!==new Set(ids).size||o.teamSourceMode==='按销售订单'&&rows.length>1)throw Error('只能选择本团的来源销售订单');
-  const old=new Map(o.people.map(p=>[p.id,p]));o.sourceOrders=rows.map(s=>s.id);o.sourceOrder=rows.length===1?rows[0].id:'';
-  o.people=rows.flatMap(s=>s.people.map(p=>({...copy(p),...(old.has(p.id)?{meal:old.get(p.id).meal,origin:old.get(p.id).origin}:{}),sourceOrder:s.id})));
-  o.legs.forEach(l=>{l.people=l.people.filter(id=>o.people.some(p=>p.id===id));});o.tickets=[];o.roster={sourceVersion:1,claimed:0,accepted:0,pending:null};
+  const old=new Map(o.people.map(p=>[p.id,p])),selected=[],excluded=[];
+  for(const sale of rows){
+    for(const item of coverage(o,sale,orders)){
+      if(item.remaining.length)selected.push({...item,source:sale.id});
+      else excluded.push(item.p.id);
+    }
+  }
+  o.sourceOrders=[...new Set(selected.map(x=>x.source))];
+  o.sourceOrder=o.sourceOrders.length===1?o.sourceOrders[0]:'';
+  o.coveredTravelers=excluded;
+  o.people=selected.map(({p,source})=>({...copy(p),...(old.has(p.id)?{meal:old.get(p.id).meal,origin:old.get(p.id).origin}:{}),sourceOrder:source}));
+  for(const l of o.legs){
+    if(l.additional){l.people=l.people.filter(id=>o.people.some(p=>p.id===id));continue;}
+    const people=selected.filter(x=>x.remaining.includes(l)).map(x=>x.p.id);
+    if(people.length===o.people.length){l.people=[];delete l.peopleMode;}
+    else {l.peopleMode='selected';l.people=people;}
+  }
+  o.tickets=[];o.roster={sourceVersion:1,claimed:0,accepted:0,pending:null};
   if(!o.seat)o.seatRequest=teamRequest(o);
 }
-function teamSelectGroup(o,id,orderId){
+function teamSelectGroup(o,id,orderId,orders=[]){
   const g=teamGroups.find(g=>g.id===id);teamReset(o);if(!g)return;
-  Object.assign(o,{group:g.id,department:g.department,customer:g.customer,customerType:'内部'});
+  Object.assign(o,{group:g.id,department:g.department,customer:g.customer,customerType:'内部',requestedSale:orderId||''});
   const s=seats.find(s=>s.id===g.seat);o.legs=[leg('L1',s.from,s.to,s.date,s.flight),leg('L2',s.to,s.from,s.back,s.backFlight)];
-  teamSelectOrders(o,orderId?[orderId]:teamSales.filter(s=>s.group===id).map(s=>s.id));
+  teamSelectOrders(o,orderId?[orderId]:teamSales.filter(s=>s.group===id).map(s=>s.id),orders);
+  const quota=teamQuota(o,orders);
+  if(o.people.length&&quota?.available>=o.people.length)teamSelectSeat(o,quota.id,orders);
 }
-function teamSelectOrder(o,id){const s=teamSales.find(s=>s.id===id);teamSelectGroup(o,s?.group||'',s?.id);}
-function teamSeatOptions(o,today=businessDay()){
+function teamSelectOrder(o,id,orders=[]){const s=teamSales.find(s=>s.id===id);teamSelectGroup(o,s?.group||'',s?.id,orders);}
+function teamQuota(o,orders=[],today=businessDay()){
+  const g=teamGroups.find(x=>x.id===o.group),s=seats.find(x=>x.id===g?.seat);
+  if(!s||o.customerType!=='内部'||o.company!==company||o.currency!==s.currency)return null;
+  const used=orders.filter(x=>x.id!==o.id&&x.type==='团队票'&&x.company===o.company&&x.group===o.group&&x.customerType==='内部'&&x.seat===s.id&&!['已取消','已作废','草稿'].includes(x.state));
+  const occupied=g.occupied+used.reduce((n,x)=>n+x.people.length,0);
+  return {...s,allocated:g.allocated,occupied,available:s.date<today?0:Math.max(0,g.allocated-occupied)};
+}
+function teamSeatOptions(o,today=businessDay(),orders=[]){
   if(o.teamSourceMode==='外部委托')return seats.filter(s=>s.type==='团队票'&&s.date>=today&&s.publicAvailable>0).map(s=>({...s,available:s.publicAvailable}));
-  const g=teamGroups.find(g=>g.id===o.group);return g?seats.filter(s=>s.id===g.seat&&s.date>=today&&g.allocated>g.occupied).map(s=>({...s,available:g.allocated-g.occupied})):[];
+  const quota=teamQuota(o,orders,today);return quota?.available?[quota]:[];
 }
-function teamSelectSeat(o,id){
-  const s=teamSeatOptions(o).find(s=>s.id===id);if(id&&!s)throw Error('该机位不在本次可用范围内');teamClearQuote(o);o.seat=id;o.seatRequest=id?'':teamRequest(o);o.supplier=s?.supplier||'';o.carrier=s?.supplier||'';
-  if(s){o.currency=s.currency;o.legs=[leg('L1',s.from,s.to,s.date,s.flight),leg('L2',s.to,s.from,s.back,s.backFlight),...o.legs.filter(l=>l.additional)];}
+function teamSelectSeat(o,id,orders=[]){
+  const s=teamSeatOptions(o,businessDay(),orders).find(s=>s.id===id);if(id&&!s)throw Error('该机位不在本次可用范围内');teamClearQuote(o);o.seat=id;o.seatRequest=id?'':teamRequest(o);o.supplier=s?.supplier||'';o.carrier=s?.supplier||'';
+  if(s){o.currency=s.currency;
+    const main=[leg('L1',s.from,s.to,s.date,s.flight),leg('L2',s.to,s.from,s.back,s.backFlight)];
+    for(const l of main){
+      const previous=o.legs.find(b=>!b.additional&&sameFlight(l,b));
+      if(previous?.peopleMode==='selected'){l.peopleMode='selected';l.people=previous.people.slice();}
+    }
+    o.legs=[...main,...o.legs.filter(l=>l.additional)];
+  }
   o.tickets=o.tickets.filter(t=>o.legs.some(l=>l.id===t.legId&&l.additional));
 }
 // 额外航段的人员只在团队名单中勾选；空选择不能解释为全团。
@@ -103,12 +147,12 @@ function teamSourceErrors(o){
     if(ids.some(id=>!teamSales.some(s=>s.id===id&&s.group===o.group)))e.push('来源销售订单不属于本团');
     if(g&&(o.customer!==g.customer||o.department!==g.department||o.customerType!=='内部'))e.push('结算客户及产品部门须与团期一致');
     const allowed=teamSales.filter(s=>ids.includes(s.id)).flatMap(s=>s.people.map(p=>p.id));
-    if(o.people.some(p=>!allowed.includes(p.id))||allowed.some(id=>!o.people.some(p=>p.id===id)&&!o.reductions?.some(r=>r.ids.includes(id))))e.push('本单名单须与所选销售订单一致');
+    if(o.people.some(p=>!allowed.includes(p.id))||allowed.some(id=>!o.people.some(p=>p.id===id)&&!o.coveredTravelers?.includes(id)&&!o.reductions?.some(r=>r.ids.includes(id))))e.push('本单名单须与所选销售订单一致');
   }
   if(o.seat){const s=teamSeatOptions(o).find(s=>s.id===o.seat);if(!s||o.people.length>s.available)e.push('本单人数超过可用机位，或机位不属于本次来源');}
   return e;
 }
-const teamSource={availableGroups,groups:teamGroups,sales:teamSales,mode:teamMode,selectGroup:teamSelectGroup,selectOrder:teamSelectOrder,selectOrders:teamSelectOrders,seatOptions:teamSeatOptions,selectSeat:teamSelectSeat,clearQuote:teamClearQuote,errors:teamSourceErrors};
+const teamSource={coverage,sameFlight,quota:teamQuota,availableGroups,groups:teamGroups,sales:teamSales,mode:teamMode,selectGroup:teamSelectGroup,selectOrder:teamSelectOrder,selectOrders:teamSelectOrders,seatOptions:teamSeatOptions,selectSeat:teamSelectSeat,clearQuote:teamClearQuote,errors:teamSourceErrors};
 function receivedTotal(o){const F=typeof window!=='undefined'?window.AirFunds:null;if(!F)return Number(o.received||0);const db=F.load();F.syncOrders(db,[o],window.AirBusiness?.load());return F.received(db,F.get(db,'orders',o.id));}
 function totals(o){const sale=o.sale===''?null:money(o.sale),cost=o.cost===''?null:money(o.cost),n=o.people.length;return {sale: sale===null?null:money(sale+Number(o.service||0)),cost,margin:sale===null||cost===null?null:money(sale+Number(o.service||0)-cost),unpaid:sale===null?null:money(Math.max(0,sale+Number(o.service||0)-receivedTotal(o))),people:n,issued:o.people.filter(p=>o.tickets.filter(t=>t.personId===p.id).length>0&&o.tickets.filter(t=>t.personId===p.id).every(t=>t.state==='已出票')).length};}
 function geo(legs){const kinds=new Set();for(const l of legs){const a=airports[l.from],b=airports[l.to];if(!a||!b)return '待核机场';kinds.add(a[1]==='境外'||b[1]==='境外'?'国际':a[1]==='港澳台'||b[1]==='港澳台'?'港澳台':'国内');}return kinds.size>1?'混合':Array.from(kinds)[0]||'待核机场';}
@@ -126,7 +170,7 @@ function orderChanges(before,after){return [...changes(before,after,orderFields)
 function savePerson(o,id,values,services,reason,role='ticket'){assertWrite(o,role);if(sourceDemandOpen(o))throw Error('请先核对或退回供票需求，避免覆盖资料');if(o.roster.pending)throw Error('有待核对来源名单，请先核对或退回，避免覆盖两个版本');if(!reason?.trim())throw Error('请填写修改原因或依据');const next=copy(o),p=next.people.find(x=>x.id===id);if(!p)throw Error('乘客不存在');Object.keys(personFields).forEach(k=>{if(values[k]!==undefined)p[k]=String(values[k]).trim();});if(!p.name)throw Error('姓名不能为空');if(p.docNo&&next.people.some(x=>x.id!==id&&x.docType===p.docType&&x.docNo===p.docNo))throw Error('证件号码与其他乘客重复');for(const u of services){const t=next.tickets.find(t=>t.personId===id&&t.legId===u.legId);if(!t)throw Error('航段不属于本乘客');t.cabin=u.cabin;t.meal=u.meal;}protectIssued(o,next);const diff=[...changes(o.people.find(p=>p.id===id),p,personFields),...services.flatMap(u=>changes(o.tickets.find(t=>t.personId===id&&t.legId===u.legId),u,{cabin:'舱位',meal:'餐食'},o.legs.find(l=>l.id===u.legId).flight+' / '))];if(!diff.length)return false;const before=copy(o.people);o.people=next.people;o.tickets=next.tickets;o.roster.sourceVersion=Math.max(o.roster.sourceVersion,o.roster.latestVersion||0)+1;o.roster.latestVersion=o.roster.sourceVersion;o.roster.claimed=hasSource(o)?0:o.roster.sourceVersion;o.roster.accepted=0;log(o,'修订 '+p.name+' 资料，待重新核对及接收',role,{basis:reason.trim(),changes:diff,beforePeople:before,afterPeople:copy(o.people)});return true;}
 function rejectSource(o,reason,role){if(!(canEdit(o,role)||role==='operator'&&canSee(o,role)))throw Error('仅本团计调或票务可退回名单');if(!o.roster.pending||!reason?.trim())throw Error('请填写退回原因');const version=o.roster.sourceVersion;log(o,'退回来源名单第'+version+'版，保留已核对资料',role,{basis:reason.trim(),changes:rosterDiff(o.people,o.roster.pending).flatMap(p=>p.changes.map(c=>({...c,label:p.name+' / '+c.label}))),beforePeople:copy(o.people),afterPeople:copy(o.roster.pending)});o.roster.latestVersion=Math.max(version,o.roster.latestVersion||0);o.roster.sourceVersion=o.roster.currentVersion||o.roster.claimed||o.roster.accepted||1;o.roster.pending=null;}
 
-function seed(){const a=blank();Object.assign(a,{id:'HF20261017001',customerType:'内部',customer:'北京凯撒国际旅行社',department:'欧洲部',group:'EU20260715001',sourceOrder:'KS20260704001',type:'团队票',source:'航司平台',seat:seats[3].id,fare:14000,tax:2000,cost:16000,sale:16400,priceBasis:'国航团队确认报价 Q-1017',terms:'账期',credit:{valid:true,limit:100000,used:20000,until:'2026-12-31'},supplierConfirmed:true,state:'待出票',people:[person('KS20260704001-T1'),person('KS20260704001-T2','李梅')],legs:[leg('L1','PEK','CDG','2026-07-15','CA937'),leg('L2','CDG','PEK','2026-07-26','CA938')],roster:{sourceVersion:2,claimed:1,accepted:1,pending:[person('KS20260704001-T1'),{...person('KS20260704001-T2','李梅'),docNo:'',meal:'素食'}]}});syncTickets(a);log(a,'接收销售订单 KS20260704001 名单第1版；第2版待计调核对');
+function seed(){const a=blank();Object.assign(a,{id:'HF20261017001',customerType:'内部',customer:'北京凯撒国际旅行社',department:'欧洲部',group:'EU20260715001',sourceOrder:'KS20260704001',type:'团队票',source:'航司平台',account:'国航平台 P01',seat:seats[3].id,fare:14000,tax:2000,cost:16000,sale:16400,priceBasis:'国航团队确认报价 Q-1017',terms:'账期',credit:{valid:true,limit:100000,used:20000,until:'2026-12-31'},supplierConfirmed:true,state:'待出票',people:[person('KS20260704001-T1'),person('KS20260704001-T2','李梅')],legs:[leg('L1','PEK','CDG','2026-07-15','CA937'),leg('L2','CDG','PEK','2026-07-26','CA938')],roster:{sourceVersion:2,claimed:1,accepted:1,pending:[person('KS20260704001-T1'),{...person('KS20260704001-T2','李梅'),docNo:'',meal:'素食'}]}});syncTickets(a);log(a,'接收销售订单 KS20260704001 名单第1版；第2版待计调核对');
 const b=blank();Object.assign(b,{id:'HF20261017002',customer:'华远科技有限公司',customerType:'企业',fare:1200,tax:180,cost:1380,sale:1500,service:50,priceBasis:'BSP报价 Q-1002',state:'待出票',supplierConfirmed:true,roster:{sourceVersion:1,claimed:1,accepted:1,pending:null},people:[{...person('P3','王强'),english:'WANG/QIANG',docType:'身份证',docNo:'110101198805200011'}],legs:[leg('L1','PEK','SHA','2026-11-21','CA1501')]});syncTickets(b);
 const c=copy(b);Object.assign(c,{id:'HF20261017003',customer:'张建国',customerType:'散客',received:1550,state:'出票中',people:[person('P4'),person('P5','李梅')],sale:3000,service:100,received:3100});syncTickets(c);c.tickets[0]={...c.tickets[0],state:'已出票',ticket:'9991234567890',pnr:'AB12CD',airlineNo:'CA1017001'};c.tickets[1].state='失败';c.tickets[1].reason='供应商返回：舱位不足';
 const d=copy(b);Object.assign(d,{id:'HF20261017004',customer:'环游同行旅行社',customerType:'同行',type:'包机票',source:'包机协议',supplier:'海南航空',carrier:'海南航空',account:'海航包机账户',seat:seats[2].id,state:'待确认',terms:'预付',received:10000,sale:9600,cost:9000,fare:8200,tax:800,service:0,legs:[leg('L1','PEK','MLE','2026-12-12','HU7995'),leg('L2','MLE','PEK','2026-12-17','HU7996')],people:[person('P6','陈红')],supplierConfirmed:false});syncTickets(d);
@@ -150,10 +194,11 @@ function issueLimit(o,day=businessDay()){
  const time=new Date().toLocaleTimeString('en-GB',{hour12:false});
  return o.issueBy<day+'T'+time.slice(0,5);
 }
+function rosterPending(o){const r=o?.roster;return !!r&&!!(r.pending||r.claimed<r.sourceVersion||r.accepted<r.sourceVersion);}
 function blockers(o,today=businessDay(),funding=null,business=typeof window!=='undefined'?window.AirBusiness?.load():null){const e=validate(o);if(o.reductions?.some(x=>x.state==='待定损'))e.push('减人损失待确认');if(sourceDemandOpen(o))e.push('本单供票需求变更尚未办结');if(o.sourceConditionsPending)e.push('变更后的供应及供票报价待复核');if(!o.supplierConfirmed)e.push('供应确认未完成');if(!o.quoteAccepted&&o.quoteUntil<today)e.push('报价已过有效期');
  if(issueLimit(o,today))e.push('最晚出票时间已过，请核实新的订座时限');
  if(business?.changes?.some(c=>c.orderId===o.id&&c.repricing&&!c.effective&&['审批中','处理中'].includes(c.state)))e.push('报价变更尚未办结');
- if(o.roster.pending||o.roster.claimed<o.roster.sourceVersion||o.roster.accepted<o.roster.sourceVersion)e.push('当前名单版本尚未完成计调确认及票务接收');
+ if(rosterPending(o))e.push('当前名单版本尚未完成计调确认及票务接收');
  const F=typeof window!=='undefined'?window.AirFunds:null;
  if(!funding&&F){
    const db=F.load();F.syncOrders(db,[o],business);
@@ -448,5 +493,5 @@ function demoImports(data){
 }
 function load({readOnly=false}={}){let data;try{data=JSON.parse(sessionStorage.getItem(key));}catch(_){}if(!data?.orders)data=seed();const needsDemo=!data.importDemoVersion;demoImports(data);if(needsDemo&&!readOnly)save(data);return data;}
 function save(data){try{sessionStorage.setItem(key,JSON.stringify(data));return true;}catch(_){return false;}}
-return {recordReduction,reduceBeforeIssue,reducible,reviewContext,ticketReview,laterImport,businessDay,issueLimit,displayName,dailyCosts,withDailyCosts,cancelOrder,sourceDemandOpen,teamSource,hasSource,legHasPerson,seatForLeg,additionalLeg,company,key,copy,money,airports,roles,templates,seats,person,leg,blank,seed,totals,geo,syncTickets,docTypes,identityFields,personFields,changes,rosterDiff,protectedPerson,savePerson,rejectSource,orderChanges,log,canSee,canEdit,validate,docGaps,blockers,confirmOrder,submit,claim,accept,receiveSource,record,protectIssued,templateGroups,ticketNo,classify,importGroupIssue,previewImport,applyImport,fingerprint,demoImports,load,save};
+return {recordReduction,reduceBeforeIssue,reducible,rosterPending,reviewContext,ticketReview,laterImport,businessDay,issueLimit,displayName,dailyCosts,withDailyCosts,cancelOrder,sourceDemandOpen,teamSource,hasSource,legHasPerson,seatForLeg,additionalLeg,company,key,copy,money,airports,roles,templates,seats,person,leg,blank,seed,totals,geo,syncTickets,docTypes,identityFields,personFields,changes,rosterDiff,protectedPerson,savePerson,rejectSource,orderChanges,log,canSee,canEdit,validate,docGaps,blockers,confirmOrder,submit,claim,accept,receiveSource,record,protectIssued,templateGroups,ticketNo,classify,importGroupIssue,previewImport,applyImport,fingerprint,demoImports,load,save};
 });

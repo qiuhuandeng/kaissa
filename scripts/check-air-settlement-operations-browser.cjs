@@ -26,7 +26,7 @@ const base=new URL('merchant/finance/air-settlement.html',process.argv[2]||pathT
   }
  }
  const approve=async id=>{
-  await click('a[href*="approvals.html?business=air"][href*="'+id+'"]');
+  await p.goto(new URL('../approval/approvals.html?business=air&kind=settlement&id='+id,base).href);
   assert.equal(await p.inputValue('#ab-opinion'),'');
   await click('[data-ab=decision][data-id$="通过"]');await act('review','settlement|'+id);
   await click('[data-ab=decision][data-id$="通过"]');await p.getByText('返回原结算',{exact:true}).click();
@@ -53,22 +53,24 @@ const base=new URL('merchant/finance/air-settlement.html',process.argv[2]||pathT
   assert.equal(await p.locator('[data-line][open]').count(),0);await act('close');
   await act('submit-settlement');await approve(ext);
   assert.equal((await source(ext)).state,'已结算');assert.equal(await p.locator('[data-ab=send]').count(),0);
-  await act('tab','收付明细');await p.getByText('查看客户账单',{exact:true}).click();
+  await act('tab','收付明细');await p.goto(new URL('air-bills.html?keyword='+ext,base).href);
   assert.match(await text('#air-bills'),/环游同行旅行社/);assert.match(await text('#air-bills'),/9,000\.00/);await shot('04-bill');
   console.log('同号不同客户分开，筛一张带齐两张，月结团两单一结，客户账单只收 9,000');
   await go('?order=HF20261017003');await act('create-settlement');const single=key();
   assert.equal((await source(single)).lines.length,1);assert.match(await text(),/散客订单/);assert.match(await text(),/3,100\.00/);await act('tab','业务明细');assert.match(await text('.ab-section:has(h2:text-is("按费用项目拆分")) table'),/服务费/);await act('tab','结算总览');
   assert.match(await text('.as-review'),/李梅 · CA1501 · 失败/);await shot('05-missing');
   assert.ok(await p.isDisabled('[data-ab=submit-settlement]'));assert.equal((await source(single)).state,'草稿');
-  await p.getByText('回原订单核票',{exact:true}).click();
+  await click('.as-review a[href*="id=HF20261017003"]');await p.waitForSelector('#air-orders-app .ao-track');
+  assert.equal(await p.locator('#ao-layer.show').count(),0);
+  await p.goto(new URL('../tour/air-orders.html?order=HF20261017003',base).href);
   await click('[data-ao=issue][data-id="HF20261017003"]');await click('[data-ais=save]');
-  await p.goBack();await p.locator('.ab-summary').waitFor();
+  await go('?id='+single);await p.locator('.ab-summary').waitFor();
   assert.equal(key(),single);assert.doesNotMatch(await text('.as-review'),/出票结果未齐/);
   await act('edit-settlement');assert.equal(await p.inputValue('[name=basis]'),'');
   await checkWidths();await shot('05-single');
   await p.fill('[name=basis]','两位乘客整单采购确认单 03');await p.selectOption('[name=confirmed]','1');await act('save-submit');
   assert.equal((await source(single)).state,'审核中');
-  await click('a[href*="approvals.html?business=air"][href*="'+single+'"]');
+  await p.goto(new URL('../approval/approvals.html?business=air&kind=settlement&id='+single,base).href);
   assert.match(await text('#ab-drawer'),/两位乘客整单采购确认单 03/);await shot('06-review');
   await click('[data-ab=decision][data-id$="退回"]');assert.match(await text('#ab-drawer-error'),/退回原因/);
   await p.fill('#ab-opinion','补采购件编号');await click('[data-ab=decision][data-id$="退回"]');

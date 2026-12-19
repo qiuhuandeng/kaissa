@@ -67,13 +67,15 @@ const base=new URL('merchant/finance/air-settlement.html',process.argv[2]||pathT
   await act('close');await act('settlement');await act('submit-settlement');
   assert.equal(await text('.as-tabs'),'结算总览业务明细客票明细收付明细结算记录');
   await act('tab','结算记录');assert.match(await text('#ab-drawer-body'),/审批及办理记录.*提交/);
-  await p.locator('#ab-drawer-footer a[href*="approvals.html"]').click();
+  assert.equal(await p.locator('#ab-drawer-footer a[href*="approvals.html"]').count(),0);
+  const approvalId=new URL(p.url()).searchParams.get('id');assert.ok(approvalId);
+  await p.goto(new URL('../approval/approvals.html?business=air&kind=settlement&id='+encodeURIComponent(approvalId),p.url()).href);
   assert.match(await text('#ab-drawer-body'),/与原单存在差额原成本¥40,000.00/);
   console.log('首屏区分原单差额和现金余款，逐单相抵不被掩盖，送审后才显示结算记录');
   await go('?id=HFJS20261017010');
   assert.match(await text(balance),/¥2,900.00¥3,000.00¥-100.00一致实收¥2,900.00未收¥0.00/);
   assert.match(await text(balance),/¥2,720.00¥2,800.00¥-80.00一致实付¥2,720.00未付¥0.00/);
-  assert.match(await text('.as-check-note'),/调整后毛利¥180.00/);
+  assert.match(await text('.as-check-note'),/结算后毛利¥180.00/);
   await fit();await shot('07-adjustment');await act('tab','结算记录');assert.match(await text('#ab-drawer-body'),/3,000.00/);
   assert.deepEqual(errors,[]);console.log('已生效的退费不产生虚假欠款，保留原审批版本');
  }finally{await b.close();}

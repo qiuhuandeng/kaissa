@@ -77,7 +77,9 @@ async function run(browser){
   await click('[data-ab=ledger-view][data-id=records]');assert.equal(await p.locator('[data-ab=batch-preview]').count(),0);
   assert.match(await text('.as-list'),/审核中/);
   await p.locator('.as-list tr').filter({hasText:'HFJS20261017001'}).locator('[data-ab=settlement]').click();
-  await click('a[href*="approvals.html?business=air"]');await click('[data-ab=decision][data-id$="通过"]');
+  assert.equal(await p.locator('#ab-drawer-footer a[href*="approvals.html"]').count(),0);
+  const approvalId=new URL(p.url()).searchParams.get('id');assert.ok(approvalId);
+  await p.goto(new URL('../approval/approvals.html?business=air&kind=settlement&id='+encodeURIComponent(approvalId),p.url()).href);await click('[data-ab=decision][data-id$="通过"]');
   const reviews=(await saved()).filter(s=>s.state==='审核中');
   assert.equal(reviews.find(s=>s.id==='HFJS20261017001').review.at,1);
   assert.equal(reviews.filter(s=>s.review.at===0).length,ready-1);

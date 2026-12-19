@@ -7,6 +7,91 @@
   const copy=M.copy;
   const refillHeaders=['订单号','乘客姓名','证件号码','航班号','出行日期','出发机场','到达机场','票号','订座编号','航司订单号','出票日期','订座舱位代码'];
   const refillFields=['orderId','name','docNo','flight','date','from','to','ticket','pnr','airlineNo','issuedDate','bookingCode'];
+  // 航司导出的同一份明细可含票号、航段和账户交易。两边分别预览和确认，只复用原始资料。
+  const tradeHeaders=['交易号','交易类型','交易日期','金额','航司','账户','币种','公司','原交易号','原交易日期','期间','期初余额','期末余额'];
+  const tradeFields=['ref','kind','date','amount','carrier','account','currency','company','original','originalDate','period','opening','ending'];
+  const ticketRequired=['乘客姓名','航班号','出行日期','票号','订座编号','航司订单号','出票日期'];
+  function cell(value,asDate=false){
+    const text=String(value??'').trim();
+    if(asDate&&/^\d{5}(\.0+)?$/.test(text))return new Date(Date.UTC(1899,11,30)+Number(text)*86400000).toISOString().slice(0,10);
+    return text;
+  }
+  function splitFile(grid){
+    const names=grid[0].map(x=>cell(x)),missing=ticketRequired.filter(h=>!names.includes(h));
+    const withMoney=tradeHeaders.slice(0,7).every(h=>names.includes(h));
+    const tickets=[],trades=[],byRef=new Map();
+    const pick=(cells,headers,fields)=>Object.fromEntries(headers.map((h,i)=>[fields[i],cell(cells[names.indexOf(h)],h.endsWith('日期'))]));
+    grid.slice(1).forEach((cells,i)=>{
+      const ticket=pick(cells,refillHeaders,refillFields);
+      const payment=pick(cells,tradeHeaders,tradeFields);
+      payment.airlineOrder=ticket.airlineNo;
+      if(!payment.company)payment.company=M.company;
+      const hasTrade=withMoney&&(payment.ref||payment.kind||payment.amount);
+      const issue=(!hasTrade||payment.kind==='出票')&&payment.company===M.company;
+      if(!missing.length&&issue&&refillFields.some(k=>k!=='airlineNo'&&ticket[k]))tickets.push({...ticket,type:'出票',sourceRow:i+2});
+      if(!hasTrade)return;
+      // 多乘客共用一次订单扣款时，保留逐个票号，账户交易只核一次。金额不同仍交预览核实。
+      const k=JSON.stringify([payment.company,payment.account,payment.currency,payment.carrier,payment.ref,payment.kind,payment.airlineOrder]);
+      const prior=byRef.get(k);
+      const item={...payment,ticketRows:[]};
+      if(issue&&!missing.length&&ticket.ticket&&ticket.name&&ticket.flight&&ticket.date&&ticket.airlineNo)
+        item.ticketRows.push({...ticket,type:'出票',sourceRow:i+2});
+      if(prior&&payment.ref&&prior.date===payment.date&&prior.original===payment.original&&prior.amount&&payment.amount&&Number(prior.amount)===Number(payment.amount)){
+        prior.ticketRows.push(...item.ticketRows);
+        if(!prior.opening)prior.opening=payment.opening;
+        if(payment.ending)prior.ending=payment.ending;
+      }else{trades.push(item);byRef.set(k,item);}
+    });
+    return {tickets,trades,missing};
+  }
+  function accountRows(batches,s){
+    if(s.kind!=='平台订单')return [];
+    return batches.filter(b=>b.mode==='票号回填'&&b.company===s.company&&b.platformTrades?.length).map(b=>{
+      const rows=b.platformTrades.filter(x=>x.company===s.company&&x.account===s.account&&x.carrier===s.partner&&x.currency===s.currency&&x.date>=s.from&&x.date<=s.to);
+      const name=b.name+' · 票号回填 '+b.id;
+      return {name,id:b.id,rows,opening:rows.find(x=>x.opening)?.opening,ending:rows.slice().reverse().find(x=>x.ending)?.ending};
+    }).filter(f=>f.rows.length);
+  }
+  function suggestedScope(batches,accounts,sheets,company){
+    for(const b of batches.filter(x=>x.mode==='票号回填'&&x.company===company)){
+      for(const row of b.platformTrades||[]){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||row.company!==company)continue;
+        if(!accounts.some(a=>a.id===row.account&&a.currency===row.currency&&a.supplier===row.carrier))continue;
+        const prior=sheets.find(x=>x.company===company&&x.kind==='平台订单'&&x.account===row.account&&x.currency===row.currency&&x.from<=row.date&&x.to>=row.date);
+        if(prior){
+          if(!['待核对','退回补充'].includes(prior.state)||prior.external.some(x=>x.ref===row.ref&&x.kind===row.kind&&x.airlineOrder===row.airlineOrder))continue;
+          return prior;
+        }
+        const month=row.date.slice(0,7);
+        return {account:row.account,from:month+'-01',to:new Date(Date.UTC(+month.slice(0,4),+month.slice(5),0)).toISOString().slice(0,10)};
+      }
+    }
+  }
+  function ticketFiles(sheets,company,orderId,batches=[]){
+    const files=[];
+    for(const s of sheets.filter(x=>x.kind==='平台订单'&&x.company===company)){
+      for(const file of s.ticketFiles||[]){
+        const prior=batches.filter(b=>b.ticketSource===file.id).flatMap(b=>b.results.filter(r=>['已应用','重复跳过'].includes(r.state)));
+        const rows=file.rows.filter(r=>(!orderId||r.orderId===orderId)&&!prior.some(x=>x.row.sourceRow===r.sourceRow));
+        if(rows.length)files.push({id:file.id,rows,name:file.name+' · '+s.partner+' '+s.account+' · '+s.id});
+      }
+    }
+    return files;
+  }
+  function rememberTickets(sheet,trades,name){
+    if(sheet.kind!=='平台订单'||!trades?.length)return;
+    const identity=r=>JSON.stringify([r.airlineNo,M.ticketNo(r.ticket),r.date,r.flight,r.name,r.orderId]);
+    const seen=new Set((sheet.ticketFiles||[]).flatMap(f=>f.rows.map(identity))),rows=[];
+    for(const t of trades){
+      if(!t.ref||!t.airlineOrder||t.kind!=='出票'||t.account!==sheet.account||t.company!==sheet.company||t.carrier!==sheet.partner||t.currency!==sheet.currency)continue;
+      if(!sheet.external.some(x=>x.ref===t.ref&&x.kind===t.kind&&x.date===t.date&&x.amount===Number(t.amount)&&x.airlineOrder===t.airlineOrder))continue;
+      for(const r of t.ticketRows){
+        const k=identity(r);if(seen.has(k))continue;
+        seen.add(k);rows.push(copy(r));
+      }
+    }
+    if(rows.length)(sheet.ticketFiles||=[]).unshift({id:sheet.id+'-'+(sheet.ticketFiles?.length||0),name,rows});
+  }
   const key=r=>[r.type||'出票',M.ticketNo(r.ticket),r.date,r.flight].join('|');
   function candidates(r,data,loose=false){
     return data.orders.filter(o=>o.company===M.company&&o.state!=='已取消'&&(!r.scopeOrder||r.scopeOrder===o.id)&&(!r.orderId||r.orderId===o.id)).flatMap(o=>o.tickets.flatMap(t=>{
@@ -62,7 +147,19 @@
     const existing=new Set(data.orders.map(o=>o.id));
     const range=mode==='日报'?dailyRange(meta,rows,data):null;
     const b=mode==='票号回填'?applyRefill(rows,data):M.applyImport(rows,data,'superadmin','日报');
-    Object.assign(b,meta);if(range)b.dailyRange=range;else delete b.dailyDate;
+    const {tradeFile,...attributes}=meta;
+    if(mode==='票号回填'&&tradeFile?.length){
+      const accepted=b.results.filter(x=>['已应用','重复跳过'].includes(x.state));
+      const linked=tradeFile.filter(t=>t.kind==='出票'&&t.airlineOrder&&t.ticketRows.some(r=>accepted.some(x=>
+        x.row.sourceRow===r.sourceRow&&x.row.airlineNo===t.airlineOrder&&M.ticketNo(x.row.ticket)===M.ticketNo(r.ticket))));
+      if(linked.length){
+        const accounts=new Set(linked.map(t=>JSON.stringify([t.company,t.account,t.carrier,t.currency])));
+        b.platformTrades=tradeFile.filter(t=>t.company===b.company&&t.ref&&t.account&&t.currency&&t.date&&t.amount&&
+          (t.kind==='出票'?linked.includes(t):accounts.has(JSON.stringify([t.company,t.account,t.carrier,t.currency]))))
+          .map(({ticketRows,...t})=>t);
+      }
+    }
+    Object.assign(b,attributes);if(range)b.dailyRange=range;else delete b.dailyDate;
     for(const r of b.results)if(r.error&&!r.order)r.state='未应用';
     b.results.forEach(r=>{r.action||=mode==='票号回填'?'回填票号':r.row.type!=='出票'?'退改记录':r.state==='更正已记录'?'交易更正':r.order&&!existing.has(r.order)?'新增订单':'回填票号';});
     return b;
@@ -144,5 +241,5 @@
     for(const item of dates){const [date,currency]=item.split('|');const matches=(calendarRows||[]).filter(c=>c.company===M.company&&c.account===meta.account&&c.currency===currency&&c.from<=date&&c.to>=date);if(matches.length!==1)missing=true;else if(!found.some(x=>x.id===matches[0].id))found.push(matches[0]);}
     return {found,missing:missing||!dates.length,text:!found.length?'账期待确认':found.map(c=>c.period+' · '+c.from+' 至 '+c.to+(c.demo?'（演示日历）':'')).join('；')+(missing?'；部分日期账期待确认':'')||'账期待确认'};
   }
-  return {refillHeaders,refillFields,candidates,inspectRefill,apply,preview,later,review,pending,state,counts,calendar,dailyRange,key};
+  return {splitFile,tradeHeaders,accountRows,suggestedScope,ticketFiles,rememberTickets,refillHeaders,refillFields,candidates,inspectRefill,apply,preview,later,review,pending,state,counts,calendar,dailyRange,key};
 });

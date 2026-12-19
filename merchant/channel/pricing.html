@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>渠道报价</title>
+<link rel="stylesheet" href="../../shared/style.css"><link rel="stylesheet" href="../../shared/member-marketing-centers.css">
+<style>
+#pricing .cx-panel{margin-bottom:12px}#pricing .cx-table input,#pricing .cx-table select{max-width:180px}
+#pricing .cx-checks{gap:18px}#pricing .cx-section-title{margin:0 0 16px}
+#pricing .quote-line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#pricing output{font-weight:600;color:var(--primary,#245bd5);font-size:16px}
+#pricing .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin-bottom:16px}
+#pricing label{font-size:13px}#pricing .form-control{margin-top:5px;width:100%}
+</style></head><body><script src="../../shared/nav-merchant.js"></script>
+<main id="pricing" class="cx-page">
+<section class="cx-panel"><div class="quote-line"><h2 class="cx-section-title">零售价适用渠道</h2><button class="btn btn-primary" id="keep">保存报价</button></div>
+<div class="cx-checks" id="retail"></div></section>
+<section class="cx-panel"><div class="quote-line"><h2 class="cx-section-title">客户与渠道价格</h2><button id="addPrice" class="btn btn-secondary">添加报价</button></div>
+<div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>客户群体</th><th>内部销售渠道</th><th>售价 / 零售价（%）</th><th>结算方式</th><th>比例 / 金额</th><th>适用范围</th><th>操作</th></tr></thead><tbody id="priceBody"></tbody></table></div>
+<p class="cx-note">比例按零售价计算，固定金额按本单整笔结算。指定范围优先于通用报价。途牛等未对接的平台使用同业渠道。销售开单保留对客售价，单独记录同业结算价。</p></section>
+<section class="cx-panel"><div class="quote-line"><h2 class="cx-section-title">指定组织专属价</h2><a class="btn btn-secondary" href="../customer/enterprise-list.html?group=集团客户">添加大客户</a></div>
+<div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>签约企业</th><th>组织关系</th><th>名单人数</th><th>员工价 / 零售价</th><th>操作</th></tr></thead><tbody id="orgBody"></tbody></table></div></section>
+<section class="cx-panel"><h2 class="cx-section-title">邮轮包船梯度价</h2><p class="cx-note">按本单同舱型间数整批试算，50 至 100 间同档。计量方式及退舱规则待确认。</p>
+<div class="cx-table-wrap"><table class="cx-table"><thead><tr><th>起订间数（含）</th><th>硬切（元 / 间）</th><th>软切（元 / 间）</th></tr></thead><tbody id="cabinBody"></tbody></table></div></section>
+<section class="cx-panel"><h2 class="cx-section-title">报价试算</h2>
+<div class="form-grid"><label>客户群体<select class="form-control" id="customer"></select></label><label>销售渠道<select class="form-control" id="saleChannel"></select></label><label>零售价（元）<input class="form-control" type="number" value="10000" id="basePrice"></label>
+<label>试算产品<input class="form-control" id="trialProduct" value="三亚亲子5日游"></label><label>团期编号<input class="form-control" id="trialSchedule"></label><label>出发日期<input class="form-control" id="trialDate" type="date" value="2026-11-18"></label><label>计价方式<select id="plan" class="form-control"><option>普通产品</option><option>包船硬切</option><option>包船软切</option></select></label><label id="roomField">舱房数（间）<input type="number" min="1" id="qty" class="form-control" value="50"></label>
+<label id="trialOrg">合作单位<select class="form-control" id="org"></select></label><label class="group-field">员工姓名<input id="staffName" value="张建国" class="form-control"></label><label class="group-field">员工手机<input id="mobile" value="13800138001" class="form-control"></label></div>
+<output id="result"></output></section>
+</main>
+<script src="../../shared/customer-policy.js"></script>
+<script>
+(()=>{
+ const params=new URLSearchParams(location.search),stock=params.get('stock'),edit=params.get('mode')==='edit',E=CustomerPolicy,r=E.prices(stock),opts=(a,v)=>a.map(x=>'<option '+(x===v?'selected':'')+'>'+E.esc(x)+'</option>').join(''),num=v=>'<input type="number" min="0" class="form-control" value="'+Number(v)+'">';
+ const groups=E.all().filter(e=>e.status==='合作中'&&e.group==='集团客户');
+ retail.innerHTML=E.channels.map(x=>'<label><input type="checkbox" value="'+x+'" '+(r.retail.includes(x)?'checked':'')+'> '+x+'</label>').join('');
+ function add(k='会奖客户/呼叫中心',rates=[100,100],scope={}){
+  const [g,c]=k.split('/'),row=priceBody.insertRow();
+  row.innerHTML='<td><select class="form-control">'+opts(E.groups,g)+'</select></td><td><select class="form-control">'+opts(E.channels,c)+'</select></td><td>'+num(rates[0])+'</td><td><select class="form-control">'+opts(['零售价比例','固定金额'],rates[2])+'</select></td><td>'+num(rates[1])+'</td><td><button class="cx-link">移除</button></td>';
+  const cell=row.insertCell(row.cells.length-1);
+  const field=(key,title,type='text')=>'<label>'+title+'<input class="form-control" type="'+type+'" value="'+E.esc(scope[key]||'')+'"></label>';
+  cell.innerHTML='<details><summary class="cx-link">'+(scope.key?'指定范围':'通用')+'</summary>'+field('product','产品名称')+field('schedule','团期编号')+'<label>指定组织<select class="form-control">'+opts(['全部组织',...E.all().filter(x=>x.status==='合作中').map(x=>x.name+'｜'+x.company)],scope.org)+'</select></label>'+field('from','出发起日','date')+field('to','出发止日','date')+'</details>';
+  cell.onchange=()=>cell.querySelector('summary').textContent=[...cell.querySelectorAll('input,select')].some(e=>e.value&&e.value!=='全部组织')?'指定范围':'通用';
+  row.querySelector('button').onclick=()=>{row.remove();calc()};
+ }
+ Object.entries(r.rates).forEach(x=>add(...x));(r.exceptions||[]).forEach(x=>add(x.key,x.values,x));addPrice.onclick=()=>add();
+ orgBody.innerHTML=groups.map(x=>'<tr><td>'+E.esc(x.name)+'</td><td>'+E.esc(x.relation)+'</td><td>'+x.employees.length+'</td><td>'+Number(x.rate)+'%</td><td><a class="cx-link" href="../customer/enterprise-detail.html?customer='+encodeURIComponent(x.name)+'&company='+encodeURIComponent(x.company)+'#employees">维护名单</a></td></tr>').join('');
+ cabinBody.innerHTML=r.cabins.map(row=>'<tr>'+row.map(n=>'<td>'+num(n)+'</td>').join('')+'</tr>').join('');
+ customer.innerHTML=opts(E.groups,'同业客户');saleChannel.innerHTML=opts(E.channels,'同业渠道');org.innerHTML=opts(E.all().filter(e=>e.status==='合作中').sort((a,b)=>(b.group==='集团客户')-(a.group==='集团客户')).map(e=>e.name+'｜'+e.company));
+ function collect(){
+ const vals=row=>[...row.querySelectorAll('select,input')].map(x=>x.value);
+ const rates={},exceptions=[];
+ for(const row of priceBody.rows){
+  const [g,c,a,mode,b,product,schedule,unit,from,to]=vals(row).map(x=>x.trim()),key=g+'/'+c,org=unit==='全部组织'?'':unit;
+  if(!(a>0&&b>0)||from&&to&&from>to)throw Error('请核对报价和出发日期');
+  const values=[+a,+b,mode];
+  if(product||schedule||org||from||to){
+   const conflict=exceptions.find(x=>x.key===key&&(!product||!x.product||x.product===product)&&(!schedule||!x.schedule||x.schedule===schedule)&&(!org||!x.org||x.org===org)&&(!x.to||!from||from<=x.to)&&(!x.from||!to||to>=x.from));
+   if(conflict)throw Error(key+' 指定报价的产品、组织或出发日期重叠');
+   exceptions.push({key,values,product,schedule,org,from,to});
+  }else{if(rates[key])throw Error(key+' 通用报价重复');rates[key]=values;}
+ }
+ const cabins=[...cabinBody.rows].map(row=>vals(row).map(Number));
+ if(cabins[0][0]!==1||cabins.some((row,i)=>row.some(x=>x<=0)||!Number.isInteger(row[0])||i&&row[0]<=cabins[i-1][0]))throw Error('起订间数从 1 开始逐档递增，价格须大于 0');
+ return {rates,exceptions,cabins,retail:[...retail.querySelectorAll(':checked')].map(x=>x.value)};
+ }
+ function calc(){
+ trialOrg.hidden=customer.value==='个人会员';roomField.hidden=plan.selectedIndex===0;document.querySelectorAll('.group-field').forEach(x=>x.hidden=customer.value!=='集团客户');
+ try{const q=E.quote({group:customer.value,channel:saleChannel.value,org:org.value.split('｜')[0],company:org.value.split('｜')[1],productName:trialProduct.value.trim(),date:trialDate.value,schedule:trialSchedule.value.trim(),name:staffName.value,phone:mobile.value,base:+basePrice.value,rooms:plan.selectedIndex?+qty.value:0,cut:plan.selectedIndex===1?'硬切':'软切'},collect());
+ result.textContent=q.error||(q.basis+'　'+(q.unit?'每间 ¥'+q.unit+'　':'')+'对客售价 ¥'+q.sale+'　'+(customer.value==='同业客户'?'同业':'')+'结算价 ¥'+q.cost);}catch(e){result.textContent=e.message}
+ }
+ const syncOrg=()=>org.innerHTML=opts(E.all().filter(e=>e.status==='合作中'&&e.group===customer.value).map(e=>e.name+'｜'+e.company));
+ syncOrg();pricing.oninput=calc;customer.onchange=()=>{syncOrg();saleChannel.value=({'集团客户':'大客户渠道','同业客户':'同业渠道'})[customer.value]||'门店零售';calc()};calc();
+ if(!edit||stock){
+   [...pricing.querySelectorAll('section')].slice(0,stock&&edit?3:4).forEach(panel=>panel.querySelectorAll('input,select,button:not(#keep)').forEach(el=>{el.disabled=true;if(el.tagName==='BUTTON')el.hidden=true;}));
+   if(!edit){keep.textContent='维护报价';keep.onclick=()=>location.href='?mode=edit'+(stock?'&stock='+encodeURIComponent(stock):'');}
+ }
+ if(stock){cabinBody.closest('section').querySelector('h2').textContent+=' · '+stock;plan.selectedIndex=1;calc()}
+ if(edit)keep.onclick=()=>{try{E.savePrices(collect(),stock);caesarUI.toast('渠道报价已保存')}catch(e){caesarUI.toast(e.message)}};
+})();
+</script></body></html>

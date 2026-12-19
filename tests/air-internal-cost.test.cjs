@@ -11,7 +11,8 @@ function setup(approved = true) {
 }
 function decide(x, choice = '接收', note = '团号与确认单核对一致', role = 'product', stamp) { const src = M.source(x.business, id); return M.decide(x.db, x.business, id, stamp ?? src.stamp, choice, note, role); }
 function revise(x, sale = 42000) {
-  B.requestUnlock(x.s, ['sale'], '供票金额更正', 'ticket'); B.review(x.business, 'unlock', id, '通过', '批准核实更正', 'finance'); B.startRevision(x.s, 'ticket');
+  // 复现历史会话中已开始的修订，验证旧版团期成本接收和重送。
+  Object.assign(x.s, { state:'草稿', revision:true, unlock:{state:'已批准',scope:['sale']}, lines:B.copy(x.s.versions.at(-1).lines) });
   const updates = B.copy(x.s); updates.lines[0].sale = sale; B.saveSettlement(x.business, x.s, updates, 'ticket');
 }
 function approve(x) { B.submitSettlement(x.business, x.s, 'ticket'); B.review(x.business, 'settlement', id, '通过', '通过', 'supervisor'); B.review(x.business, 'settlement', id, '通过', '通过', 'finance'); send(x.business,x.s); }

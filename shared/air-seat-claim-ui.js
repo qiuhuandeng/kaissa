@@ -5,6 +5,7 @@
   const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const claimed=(r,a,g)=>r.allocations.find(x=>x.qty&&x.parent===a.id&&x.name===g.no&&x.claim);
   function limit(records,r,a,g){
+    if(M.ended(r))return 0;
     const used=records.filter(x=>x.company===r.company&&x.out===r.out&&x.date===r.date)
       .flatMap(x=>x.allocations).filter(x=>x.kind==='团期使用'&&x.name===g.no).reduce((sum,x)=>sum+x.qty,0);
     return Math.min(M.free(r,a.id),Math.max(0,g.capacity-used));

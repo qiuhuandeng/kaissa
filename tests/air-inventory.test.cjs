@@ -1,5 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const M=require('../shared/air-inventory-model.js'),checks=[];
+// 在示例航班起飞前办理分配和认领，结束后的限制另行验证。
+require('node:test').mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-19T12:00:00+08:00')});
 const test=(name,fn)=>{fn();checks.push(name);console.log('PASS '+name);};
 const base=()=>{const x=M.clone(M.seed()[1]);delete x.id;x.payments=[];return x;};
 const fresh=()=>M.make(base(),'执行中');

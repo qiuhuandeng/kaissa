@@ -1,30 +1,38 @@
 /* 仅在挂载页内保存操作；不读取或写入其他端的业务状态。 */
 (function () {
   'use strict';
+  // 航服在采购对账页首次选中供应商时挂载，共用原对账办理流程。
   const root = document.querySelector('[data-reconciliation-app]');
+  if (root) mount(root);
+  if (document.querySelector('#air-reconciliation-app')) window.mountAirSupplierBills = mount;
+  function mount(root, airList) {
   if (!root || root.dataset.ready) return;
   root.dataset.ready = 'true';
   const M = window.SupplierReconciliationModel;
   const agreements = window.SupplierCompanyAgreements;
-  const air = root.dataset.reconciliationApp==='merchant'&&new URLSearchParams(location.search).get('air')==='1'&&window.airSupplierScope?.();
+  const air = airList && window.airSupplierScope();
   const session = air?.session || M.createSession(root.dataset.reconciliationApp, agreements);
   const merchant = session.role === 'merchant';
   if(!merchant){const identity=()=>{const badge=document.querySelector('.workspace-current-text');if(badge)badge.textContent=session.supplier;};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',identity,{once:true});else identity();}
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money = (v, currency) => (currency === 'CNY' ? '¥' : currency + ' ') + Number(v).toLocaleString('zh-CN', {minimumFractionDigits:2,maximumFractionDigits:2});
-  const state = s => merchant ? M.states[s.state] : ({reviewing:'待采购公司核对',returned:'待补充',pending:'待确认',disputed:'差异处理中',confirmed:'已确认',void:'已作废'}[s.state]);
+  const state = s => air&&s.state==='confirmed'&&window.AirSupplierBillScope?.inspect(s)?.partial?'本版已确认':air&&s.state==='direct'?'凭单随结':merchant ? M.states[s.state] : ({reviewing:'待采购公司核对',returned:'待补充',pending:'待确认',disputed:'差异处理中',confirmed:'已确认',void:'已作废'}[s.state]);
   const tag = s => '<span class="tag tag-' + ({draft:'gray',reviewing:'orange',returned:'red',pending:'orange',disputed:'red',confirmed:'green',void:'gray'}[s.state]) + '">' + state(s) + '</span>';
   const section = title => '<div class="drawer-section-head"><h3 class="drawer-section-title">' + title + '</h3></div>';
   const button = (action, text, primary) => '<button type="button" class="btn '+(primary?'btn-primary':'btn-secondary')+'" data-rec-action="'+action+'">'+text+'</button>';
   const options = (items, selected, empty) => (empty===undefined?'':'<option value="">'+esc(empty)+'</option>') + items.map(x=>'<option value="'+esc(x)+'"'+(x===selected?' selected':'')+'>'+esc(x)+'</option>').join('');
-  const vendors = [...new Set(session.sources().map(x=>x.supplier))];
-  const workflowStates = ['draft','pending','disputed','confirmed','void'];
+  const vendors = [...new Set([...session.sources(),...(air?.direct||[])].map(x=>x.supplier))];
+  const workflowStates = ['draft','pending','disputed','confirmed','void',...(air?.direct?.length?['direct']:[])];
   let filters = {keyword:'',company:'',supplier:'',state:'',start:'',end:''};
+  if(air){
+    const params=new URLSearchParams(location.search);
+    for(const key of ['keyword','supplier','state','start','end'])filters[key]=params.get(key)||'';
+  }
   let active = null, editing = null, dirty = false, returnFocus = null, confirmCallback = null;
   let candidateIds = new Set();
   let billEditing=null, billValues=new Map(), billFiles=[], billMatch=null;
   const currentTotal=s=>['reviewing','returned'].includes(s.state)?s.lines.reduce((n,l)=>n+M.cents(l.claim),0)/100:M.sum(s.lines);
-  const handler=s=>({draft:s.company+' · 计调',reviewing:s.company+' · 计调',returned:s.supplier+' · 对账人员',pending:s.supplier+' · 对账人员',disputed:s.company+' · 计调',confirmed:s.company+' · 财务应付岗',void:'已结束'}[s.state]);
+  const handler=s=>air&&['draft','disputed'].includes(s.state)?'航服采购经办人':({draft:s.company+' · 计调',reviewing:s.company+' · 计调',returned:s.supplier+' · 对账人员',pending:s.supplier+' · 对账人员',disputed:s.company+' · 计调',confirmed:s.company+' · 财务应付岗',void:'已结束'}[s.state]);
   root.classList.add('rec-app');
   root.innerHTML = '<div class="rec-list"></div><div class="rec-toast" role="status" hidden></div>' +
     '<div class="modal-overlay drawer-overlay rec-overlay" hidden aria-hidden="true"><div class="modal drawer-modal rec-drawer" role="dialog" aria-modal="true" aria-labelledby="recDrawerTitle" tabindex="-1"><div class="modal-header"><div id="recDrawerTitle" class="modal-title"></div><button type="button" class="modal-close" data-rec-action="close" aria-label="关闭">×</button></div><div class="modal-body rec-body"></div><div class="modal-footer rec-footer"></div></div></div>' +
@@ -35,22 +43,39 @@
   function toast(message) { const node=root.querySelector('.rec-toast'); node.textContent=message; node.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>node.hidden=true,4500); }
   function error(message) { const node=body.querySelector('.rec-error'); node.textContent=message; node.hidden=false; node.scrollIntoView({block:'nearest'}); }
   function listRender() {
-    const rows=session.list().filter(s=>(!filters.company||s.company===filters.company)&&(!filters.supplier||s.supplier===filters.supplier)&&(!filters.state||s.state===filters.state)&&(!filters.start||s.end>=filters.start)&&(!filters.end||s.start<=filters.end)&&(!filters.keyword||[s.id,s.supplier,s.company,s.agreement,...s.lines.flatMap(l=>[l.id,l.order,l.tour,l.name])].join(' ').toLowerCase().includes(filters.keyword.toLowerCase())));
+    const rows=[...(air?.direct||[]),...session.list()].filter(s=>(!filters.company||s.company===filters.company)&&(!filters.supplier||s.supplier===filters.supplier)&&(!filters.state||s.state===filters.state)&&(!filters.start||s.end>=filters.start)&&(!filters.end||s.start<=filters.end)&&(!filters.keyword||[s.id,s.number,s.supplier,s.company,s.agreement,s.purchaseBill?.reference,...(s.purchaseBill?.originalRows||[]).map(x=>x.ref),...s.lines.flatMap(l=>[l.id,l.order,l.tour,l.name])].join(' ').toLowerCase().includes(filters.keyword.toLowerCase())));
+    if(air){
+      list.innerHTML=airList({rows,filters,vendors,workflowStates,tag,state,options,button,currentTotal,balances:air.balances(),statements:session.list()});
+      return;
+    }
     list.innerHTML='<section class="filter-card filter-card-compact list-surface-filter rec-filter" data-list-filter-enhanced="true" aria-label="供应商对账筛选"><div class="list-surface-filter-layout"><div class="list-surface-filter-fields">'+
       '<div class="filter-item"><input id="recKeyword" type="search" aria-label="对账单、订单或团期" placeholder="对账单 / 订单 / 团期" value="'+esc(filters.keyword)+'"></div>'+
       '<div class="filter-item filter-item-sm"><select id="recCompany" aria-label="采购公司">'+options(session.companies,filters.company,'全部采购公司')+'</select></div>'+
       (merchant?'<div class="filter-item filter-item-sm"><select id="recSupplier" aria-label="供应商">'+options(vendors,filters.supplier,'全部供应商')+'</select></div>':'')+
       '<div class="filter-item filter-item-sm"><select id="recStatus" aria-label="对账状态"><option value="">全部状态</option>'+workflowStates.filter(s=>merchant||s!=='draft').map(s=>'<option value="'+s+'"'+(s===filters.state?' selected':'')+'>'+state({state:s})+'</option>').join('')+'</select></div>'+
       '<div class="filter-item filter-item-wide"><div class="date-range"><input id="recStart" type="date" aria-label="对账期间开始" value="'+esc(filters.start)+'"><span>至</span><input id="recEnd" type="date" aria-label="对账期间结束" value="'+esc(filters.end)+'"></div></div>'+
-      '<div class="filter-actions">'+button('search','搜索')+button('reset','重置')+'</div></div>'+(merchant?'<div class="filter-actions list-surface-filter-actions list-filter-pinned-actions">'+(air?'<a class="btn btn-secondary" href="../finance/air-reconciliation.html">返回采购对账</a>'+button('air-sources','采购依据',true):button('purchases','采购依据')+button('create','新建对账',true))+'</div>':'')+'</div></section>'+
-      '<div class="table-wrap list-surface-table rec-table-wrap"><table class="rec-table"><colgroup><col class="rec-col-statement"><col class="rec-col-company"><col class="rec-col-period"><col class="rec-col-count"><col class="rec-col-money"><col class="rec-col-status"><col class="rec-col-action"></colgroup><thead><tr><th>对账单'+(merchant?' / 供应商':'')+'</th><th>采购公司</th><th>对账期间</th><th>订单数</th><th>本次对账金额</th><th>对账状态</th><th class="rec-action-cell">操作</th></tr></thead><tbody>'+rows.map(s=>'<tr data-rec-id="'+s.id+'"><td><strong class="rec-line">'+s.id+'</strong><span class="rec-muted rec-line">'+esc(merchant?s.supplier:'第 '+s.revision+' 版')+'</span></td><td>'+esc(s.company)+'</td><td><span class="rec-line">'+s.start+'</span><span class="rec-muted rec-line">至 '+s.end+'</span></td><td>'+new Set(s.lines.map(l=>l.order)).size+' 单</td><td class="rec-amount">'+money(currentTotal(s),s.currency)+(s.state==='confirmed'&&s.sealAttachment?'<span class="rec-muted rec-line">盖章件：第 '+s.sealAttachment.version+' 版</span>':'')+'</td><td>'+tag(s)+'</td><td class="rec-action-cell"><div class="table-action"><button type="button" class="table-action-primary" data-rec-open="'+s.id+'">'+(merchant?(air&&s.state==='pending'?'核对':s.state==='draft'?'编辑':s.state==='disputed'?'处理':'详情'):(s.state==='pending'?'确认':'详情'))+'</button></div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="7" class="rec-empty">没有符合条件的对账单</td></tr>')+'</tbody></table></div><div class="pagination list-surface-pagination"><span>共 '+rows.length+' 条</span></div>';
+      '<div class="filter-actions">'+button('search','搜索')+button('reset','重置')+'</div></div>'+(merchant?'<div class="filter-actions list-surface-filter-actions list-filter-pinned-actions">'+(button('purchases','采购依据')+button('create','新建对账',true))+'</div>':'')+'</div></section>'+
+      '<div class="table-wrap list-surface-table rec-table-wrap"><table class="rec-table"><colgroup><col class="rec-col-statement"><col class="rec-col-company"><col class="rec-col-period"><col class="rec-col-count"><col class="rec-col-money"><col class="rec-col-status"><col class="rec-col-action"></colgroup><thead><tr><th>对账单'+(merchant?' / 供应商':'')+'</th><th>采购公司</th><th>对账期间</th><th>订单数</th><th>本次对账金额</th><th>对账状态</th><th class="rec-action-cell">操作</th></tr></thead><tbody>'+rows.map(s=>'<tr data-rec-id="'+s.id+'"><td><strong class="rec-line">'+s.id+'</strong><span class="rec-muted rec-line">'+esc(merchant?s.supplier:'第 '+s.revision+' 版')+'</span></td><td>'+esc(s.company)+'</td><td><span class="rec-line">'+s.start+'</span><span class="rec-muted rec-line">至 '+s.end+'</span></td><td>'+new Set(s.lines.map(l=>l.order)).size+' 单</td><td class="rec-amount">'+money(currentTotal(s),s.currency)+(s.state==='confirmed'&&s.sealAttachment?'<span class="rec-muted rec-line">盖章件：第 '+s.sealAttachment.version+' 版</span>':'')+'</td><td>'+tag(s)+'</td><td class="rec-action-cell"><div class="table-action"><button type="button" class="table-action-primary" data-rec-open="'+s.id+'">'+(merchant?(s.state==='draft'?'编辑':s.state==='disputed'?'处理':'详情'):(s.state==='pending'?'确认':'详情'))+'</button></div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="7" class="rec-empty">没有符合条件的对账单</td></tr>')+'</tbody></table></div><div class="pagination list-surface-pagination"><span>共 '+rows.length+' 条</span></div>';
   }
-  function open(title) { root.querySelector('.rec-toast').hidden=true; returnFocus=document.activeElement; root.querySelector('#recDrawerTitle').textContent=title; overlay.hidden=false; overlay.setAttribute('aria-hidden','false'); requestAnimationFrame(()=>{overlay.classList.add('show'); overlay.querySelector('[role="dialog"]').focus();}); dirty=false; body.scrollTop=0; }
-  function close(force) { if(dirty&&!force) { confirm('有未保存的内容，确认放弃本次修改？',()=>close(true)); return; } dirty=false; overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true'); setTimeout(()=>{overlay.hidden=true; if(returnFocus&&returnFocus.isConnected)returnFocus.focus();},240); }
+  function open(title) {
+    root.querySelector('.rec-toast').hidden=true; returnFocus=document.activeElement;
+    const heading=root.querySelector('#recDrawerTitle'),dialog=overlay.querySelector('[role="dialog"]');
+    if(air){
+      // 同一抽屉在提交后会切换到确认结果，标题随当前单据走。
+      dialog.dataset.drawerTitleFixed=title;
+      heading.dataset.drawerTitleLocked=title;
+    }
+    heading.textContent=title; overlay.hidden=false; overlay.setAttribute('aria-hidden','false');
+    requestAnimationFrame(()=>{overlay.classList.add('show');dialog.focus();});
+    dirty=false; body.scrollTop=0;
+  }
+  function close(force) { if(dirty&&!force) { confirm('有未保存的内容，确认放弃本次修改？',()=>close(true)); return; } dirty=false; air?.statementRoute(); overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true'); setTimeout(()=>{if(overlay.getAttribute('aria-hidden')!=='true')return;overlay.hidden=true; if(returnFocus&&returnFocus.isConnected)returnFocus.focus();},240); }
   function confirm(message, callback) { confirmCallback=callback; root.querySelector('#recConfirmText').textContent=message; confirmOverlay.hidden=false; requestAnimationFrame(()=>{confirmOverlay.classList.add('show');confirmOverlay.querySelector('[data-rec-action="cancel-confirm"]').focus();}); }
   function summary(s) { return '<div class="rec-summary"><div class="rec-summary-title"><strong>'+s.id+'</strong>'+tag(s)+'</div><div class="rec-summary-context">'+esc(s.company+' / '+s.supplier)+'</div><dl class="rec-facts"><div><dt>本次对账金额</dt><dd>'+money(currentTotal(s),s.currency)+'</dd></div><div><dt>对账版本</dt><dd>第 '+s.revision+' 版</dd></div><div><dt>对账期间</dt><dd>'+s.start+' 至 '+s.end+'</dd></div></dl><div class="rec-handler">当前办理：'+esc(handler(s))+'</div></div>'; }
   function draftData() { const v=id=>body.querySelector('#'+id).value; return {company:v('recDraftCompany'),supplier:v('recDraftSupplier'),agreement:v('recAgreement'),currency:v('recCurrency'),start:v('recDraftStart'),end:v('recDraftEnd'),remark:v('recRemark'),ids:[...candidateIds]}; }
+  const airDraft=air&&window.airSupplierDraft({session,body,footer,section,open,button,esc,money,options,error});
   function draftForm(s) {
+    if(air){editing=s?.id||null;active=s;air.statementRoute(editing);airDraft.start(s);return;}
     billEditing=null;
     editing=s?s.id:null; active=s; candidateIds=new Set(s?s.lines.map(l=>l.id):[]);
     const data=s||{company:'北京凯撒',supplier:session.supplier,agreement:'AGR-GL-BJ-012',currency:'CNY',start:'2026-09-01',end:'2026-09-30',remark:''};
@@ -134,19 +159,45 @@
     try {if(d.length&&d.every(l=>l.amount!=='')){const agreed=d.every(l=>M.cents(l.amount)===M.cents(active.lines.find(a=>a.id===l.id).claim));text=agreed?'本次认可金额与供应商账单一致 → 双方确认后交财务应付岗':'本次调整账单金额 → 交供应商对账人员再次确认';}}catch(e){text='认可金额待核对';}
     body.querySelector('#recBillReviewOutcome').textContent=text;
   }
-  function lineEvidence(l,currency,asBasis) { return '<div class="rec-line-card"><div class="rec-line-heading"><strong>'+esc(l.name)+'</strong><strong class="rec-amount">'+(asBasis?'采购／原对账 ':'')+money(l.amount,currency)+'</strong></div><div class="rec-muted rec-line">'+l.order+' · '+l.tour+'</div><dl class="rec-line-facts"><div><dt>实际服务</dt><dd>'+l.qty+' 人 · '+l.date+'</dd></div><div><dt>采购单价</dt><dd>'+money(l.price,currency)+'</dd></div><div><dt>原增减费用</dt><dd>'+money(l.adjustment,currency)+'</dd></div></dl><div class="rec-basis">'+esc(l.confirmation+'；'+l.basis)+'</div><div class="rec-basis">已冲抵预付款 '+money(l.payment.offset,currency)+' · 尾款实际已付 '+money(l.payment.paid,currency)+' · '+esc(l.payment.reference)+'</div>'+(l.actualBasis?'<div class="rec-return-note">计调补充实际服务：'+money(l.actualBasis.amount,currency)+'；'+l.actualBasis.qty+' 人；'+esc(l.actualBasis.date+'；'+l.actualBasis.basis)+'（原对账记录保留）</div>':'')+(l.resolution?'<div class="rec-basis">上次处理：'+esc(l.resolution)+'</div>':''); }
+  function lineEvidence(l,currency,asBasis) {
+    if(air){
+      const claim=active.purchaseBill?.claims?.find(x=>x.id===l.id);
+      const rows=[['采购确认单',l.confirmation||l.id],['节点日期',l.date],['原采购金额',money(l.price,currency)],
+        ...(claim?[['供应商原账',money(claim.amount,currency)],['原始差额',money(claim.amount-l.price,currency)]]:[]),
+        ['预付冲抵',money(l.payment.offset,currency)],['净实付',money(l.payment.paid,currency)],['申请在途',money(l.payment.inTransit||0,currency)]];
+      return '<div class="rec-line-card"><div class="rec-line-heading"><strong>'+esc(l.name)+'</strong><strong>'+money(l.amount,currency)+'</strong></div>'+
+       '<dl class="rec-line-facts">'+rows.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+       '<div class="rec-basis">'+esc([l.tour,l.order,l.references?.map(r=>r.ticket+' '+r.name).join('、'),l.basis,l.resolution].filter(Boolean).join(' · '))+'</div>';
+    }
+    return '<div class="rec-line-card"><div class="rec-line-heading"><strong>'+esc(l.name)+'</strong><strong class="rec-amount">'+(asBasis?'采购／原对账 ':'')+money(l.amount,currency)+'</strong></div><div class="rec-muted rec-line">'+l.order+' · '+l.tour+'</div><dl class="rec-line-facts"><div><dt>实际服务</dt><dd>'+l.qty+' 人 · '+l.date+'</dd></div><div><dt>采购单价</dt><dd>'+money(l.price,currency)+'</dd></div><div><dt>原增减费用</dt><dd>'+money(l.adjustment,currency)+'</dd></div></dl><div class="rec-basis">'+esc(l.confirmation+'；'+l.basis)+'</div><div class="rec-basis">已冲抵预付款 '+money(l.payment.offset,currency)+' · 尾款实际已付 '+money(l.payment.paid,currency)+' · '+esc(l.payment.reference)+'</div>'+(l.actualBasis?'<div class="rec-return-note">计调补充实际服务：'+money(l.actualBasis.amount,currency)+'；'+l.actualBasis.qty+' 人；'+esc(l.actualBasis.date+'；'+l.actualBasis.basis)+'（原对账记录保留）</div>':'')+(l.resolution?'<div class="rec-basis">上次处理：'+esc(l.resolution)+'</div>':''); }
   function history(s) { return '<section class="rec-section">'+section('版本与处理记录')+s.history.map(h=>'<details class="rec-history"><summary>第 '+h.revision+' 版 · '+esc(h.action)+' · '+money(M.sum(h.lines),s.currency)+'<span class="rec-muted">'+esc(h.actor+' / '+h.time)+'</span></summary>'+h.lines.map(l=>'<div class="rec-history-line"><strong>'+esc(l.order+' / '+l.name)+'</strong><span>对账金额 '+money(l.amount,s.currency)+(l.claim!==undefined?' · 供应商主张 '+money(l.claim,s.currency):'')+'</span>'+(l.claimReason?'<span>'+esc(l.claimReason)+'</span>':'')+(l.decision?'<span>我方认可 '+money(l.decision.amount,s.currency)+' · '+esc(l.decision.reason)+'</span>':'')+'</div>').join('')+'</details>').join('')+'<ol class="rec-events">'+s.events.map(e=>'<li><span>'+esc(e.action)+'</span><span class="rec-muted">'+esc(e.actor+' · '+e.time)+'</span></li>').join('')+'</ol></section>'; }
   function sealSection(s) {
     const file=s.sealAttachment;
     if(!file)return '';
     return '<section class="rec-section rec-seal-record">'+section('供应商盖章确认件')+'<dl class="rec-facts"><div><dt>对应版本</dt><dd>第 '+file.version+' 版</dd></div><div><dt>上传人</dt><dd>'+esc(file.uploadedBy)+'</dd></div><div><dt>上传时间</dt><dd>'+esc(file.uploadedAt)+'</dd></div></dl><div class="rec-seal-file"><div><strong>'+esc(file.name)+'</strong>'+(file.note?'<span class="rec-muted rec-line">'+esc(file.note)+'</span>':'')+'</div>'+button('view-seal','查看盖章件')+'</div></section>';
   }
+  function openRecord(id){
+    const direct=air?.direct.find(x=>x.id===id);
+    if(!direct)return detail(session.get(id));
+    const p=direct.lines[0],v=air.balances()(direct);
+    const currency=p.currency;
+    active=direct;editing=null;air.statementRoute(direct.id);
+    const facts=[['采购公司',p.company],['供应商',p.supplier],['确认日期',p.date],['确认金额',money(p.total,currency)],
+      ['净实付',v?money(v.paid,currency):'待核'],['申请在途',v?money(v.occupied,currency):'待核'],
+      ['剩余可申请',v?.available!=null?money(v.available,currency):'待核'],['结账依据','双方认可的供应商确认单'],['原始资料',p.basis]];
+    body.innerHTML='<div class="rec-error" role="alert" hidden></div>'+section('凭单随结')+
+      '<dl class="rec-facts">'+facts.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+      section('已复核客票 · '+p.references.length+' 张')+p.references.map(r=>'<div class="rec-line-card"><div class="rec-line-heading"><strong>'+esc(r.ticket+' · '+r.name)+'</strong><strong>'+money(r.amount,currency)+'</strong></div><div class="rec-muted"><a class="ab-link" href="../tour/air-order-detail.html?id='+encodeURIComponent(r.order)+'">'+esc(r.order)+'</a></div></div>').join('');
+    footer.innerHTML=button('close','关闭');open('供应商确认单 · '+p.number);
+  }
   function detail(s) {
+    if(air&&s.state==='draft')return draftForm(s);
+    air?.statementRoute(s.id);
     if(merchant&&s.state==='reviewing'){reviewingForm(s);return;}
     if(!merchant&&s.state==='returned'){billForm(s);return;}
     billEditing=null;editing=null; active=s;
     const responding=(!merchant||air)&&s.state==='pending', resolving=merchant&&s.state==='disputed';
-    body.innerHTML='<div class="rec-error" role="alert" hidden></div>'+summary(s)+'<div class="rec-agreement">合作协议 '+esc(s.agreement)+'</div>'+section('订单费用核对')+
+    body.innerHTML='<div class="rec-error" role="alert" hidden></div>'+summary(s)+'<div class="rec-agreement">合作协议 '+esc(s.agreement)+'</div>'+(air&&s.purchaseBill?'<div class="rec-basis">'+esc([s.purchaseBill.owner,s.purchaseBill.issuer,s.purchaseBill.terms,s.purchaseBill.node,s.purchaseBill.reference,s.purchaseBill.file,!s.purchaseBill.originalRows?.length&&s.purchaseBill.unmatched?.length?'待核明细 '+s.purchaseBill.unmatched.join('、'):''].filter(Boolean).join(' · '))+'</div>':'')+(air?airDraft.coverage(s):'')+section(air?'采购明细核对':'订单费用核对')+
       s.lines.map(l=>lineEvidence(l,s.currency,['reviewing','returned'].includes(s.state))+(l.claim!==undefined?'<dl class="rec-difference"><div><dt>供应商主张</dt><dd>'+money(l.claim,s.currency)+'</dd></div><div><dt>与'+(l.actualBasis?'实际服务':'原对账')+'差额</dt><dd>'+money((M.cents(l.claim)-M.cents(l.actualBasis?.amount??l.amount))/100,s.currency)+'</dd></div></dl><div class="rec-basis">异议依据：'+esc(l.claimReason)+'</div>':'')+
         (responding?'<div class="rec-form-grid rec-line-response" data-rec-answer="'+l.id+'"><label>核对结果<select class="form-control" data-rec-result><option value="">请选择</option><option value="agree">一致</option><option value="dispute">有异议</option></select></label><label data-rec-claim-field hidden>我方主张金额（'+s.currency+'）<input class="form-control" type="number" min="0" step="0.01" data-rec-claim></label><label class="rec-full" data-rec-claim-field hidden>异议原因及依据<textarea class="form-control" rows="2" data-rec-reason></textarea></label></div>':'')+
         (resolving&&l.claim!==undefined?'<div class="rec-form-grid rec-line-response" data-rec-decision="'+l.id+'"><label>本次认可金额（'+s.currency+'）<input class="form-control" type="number" min="0" step="0.01" data-rec-accepted value="'+(l.decision?l.decision.amount:'')+'"></label><label class="rec-full">处理依据<textarea class="form-control" rows="2" data-rec-basis placeholder="填写双方协商结果、费用增减依据">'+esc(l.decision?l.decision.reason:'')+'</textarea></label></div>':'')+'</div>').join('')+
@@ -196,26 +247,23 @@
     if(adjustments?.handle(event))return;
     const payLink=event.target.closest('[data-rec-payment]');
     if(payLink&&merchant&&window.SupplierPaymentRequestUI){event.preventDefault();close(true);const id=payLink.dataset.recPayment;window.SupplierPaymentRequestUI.enter(key=>session.get(key),id,payLink.dataset.recVersion,()=>detail(session.get(id)));return;}
+    const follow=event.target.closest('[data-air-follow]');
+    if(air&&follow){
+      try{airDraft.follow(active,Number(follow.dataset.airFollow));}catch(e){error(e.message);}
+      return;
+    }
     const opener=event.target.closest('[data-rec-open]');
+    if(opener&&air){openRecord(opener.dataset.recOpen);return;}
     if(opener) { const s=session.get(opener.dataset.recOpen); if(merchant&&s.state==='draft')draftForm(s);else detail(s);return; }
     const action=event.target.closest('[data-rec-action]')?.dataset.recAction;
     if(!action) { if(event.target===overlay)close(); return; }
     try {
-      if(air&&action==='air-sources'){
-        const statements=session.list().filter(s=>s.state!=='void');
-        const rows=session.sources().map(l=>{
-          const statement=statements.find(s=>s.lines.some(item=>item.id===l.id));
-          const used=session.availability(l.id);
-          const action=statement?'<button type="button" class="btn btn-secondary" data-rec-open="'+esc(statement.id)+'">查看 '+esc(statement.id)+'</button>':
-            used?esc(used):'<button class="btn btn-secondary" data-rec-action="air-start" data-plan="'+esc(l.id)+'">发起对账</button>';
-          return '<div class="rec-line-card rec-air-source"><div><strong>'+esc(l.supplier+' · '+l.name)+'</strong><small>'+
-             esc([l.agreement,l.id.replace(/^INVENTORY:([^:]+):[0-9]+$/,'机位批次 $1'),l.tour==='—'?'':l.tour,l.date].filter(Boolean).join(' / '))+'</small></div><b>'+money(l.amount,l.currency)+'</b><div>'+action+'</div></div>';
-        });
-        body.innerHTML='<div class="rec-error" role="alert" hidden></div><input class="form-control" id="recAirFind" type="search" aria-label="查找采购依据" placeholder="供应商 / 协议 / 团号 / 付款节点 / 对账单">'+
-          rows.join('')+'<p id="recAirEmpty" '+(rows.length?'hidden':'')+'>没有符合条件的采购依据</p>';
-        footer.innerHTML=button('close','关闭');open('航服采购依据');return;
+      if(air&&action==='back-incoming'){detail(session.get(active.id));return;}
+      if(air&&action==='save-incoming'){
+        const result=airDraft.saveFollow(active);
+        success(result,result.id===active.id?'已登记处理，余项仍待核':'本行已单独提交，原版金额不变');return;
       }
-      if(air&&action==='air-start'){success(air.start(event.target.dataset.plan),'已按原采购依据发起对账');return;}
+      if(air&&action==='air-sources'){draftForm();return;}
       if(action==='purchases')window.SupplierPurchaseUI.open(session,listRender);
       if(action==='close')close();
       if(action==='create')draftForm();
@@ -223,10 +271,12 @@
       if(action==='submit-bill') {const s=session.submitBill(billData(),billEditing);success(s,'账单已提交给'+s.company+'计调，待采购公司核对');}
       if(action==='save-bill-review'||action==='finish-bill-review'){const result=session.reviewBill(active.id,active.revision,billDecisions(),action==='finish-bill-review');success(result,result.state==='confirmed'?'已按供应商原账单完成双方确认':result.state==='pending'?'调整后金额已提交，待供应商确认':'已保存核对，仍待我方核对');}
       if(action==='return-bill'){const result=session.returnBill(active.id,active.revision,body.querySelector('#recReturnReason').value);success(result,'已退回供应商补充材料');}
-      if(action==='search') { const v=id=>root.querySelector('#'+id).value.trim(); if(v('recStart')&&v('recEnd')&&v('recStart')>v('recEnd'))return toast('期间开始不能晚于结束'); filters={keyword:v('recKeyword'),company:v('recCompany'),supplier:merchant?v('recSupplier'):'',state:v('recStatus'),start:v('recStart'),end:v('recEnd')};listRender(); }
+      if(action==='search') { const v=id=>root.querySelector('#'+id)?.value.trim()||''; if(v('recStart')&&v('recEnd')&&v('recStart')>v('recEnd'))return toast('期间开始不能晚于结束'); filters={keyword:v('recKeyword'),company:v('recCompany'),supplier:merchant?v('recSupplier'):'',state:v('recStatus'),start:v('recStart'),end:v('recEnd')};listRender(); }
       if(action==='reset') { filters={keyword:'',company:'',supplier:'',state:'',start:'',end:''};listRender(); }
-      if(action==='save'||action==='submit') { const s=session.saveDraft(draftData(),editing,action==='submit');dirty=false;listRender();close(true);toast((action==='submit'?'已提交对账，待供应商确认':'已保存对账草稿')+'（当前页面演示）'); }
-      if(action==='void')confirm('确认作废这张草稿？作废后释放已选费用明细，保留本单记录。',()=>{session.voidDraft(editing);dirty=false;close(true);listRender();toast('草稿已作废');});
+      if(action==='save'||action==='submit') { const s=session.saveDraft(air?airDraft.data(action==='submit'):draftData(),editing,action==='submit');
+        if(air){if(action==='submit'){success(s,s.state==='disputed'?'已登记供应商差异':'已提交，待供应商确认');return;}air.persist();}
+        dirty=false;listRender();close(true);toast((action==='submit'?'已提交对账，待供应商确认':'已保存对账草稿')+'（当前页面演示）'); }
+      if(action==='void')confirm('确认作废这张草稿？作废后释放已选费用明细，保留本单记录。',()=>{session.voidDraft(editing);air?.persist();dirty=false;close(true);listRender();toast('草稿已作废');});
       if(action==='respond') { const answers=[...body.querySelectorAll('[data-rec-answer]')].map(el=>({id:el.dataset.recAnswer,result:el.querySelector('[data-rec-result]').value,amount:el.querySelector('[data-rec-claim]').value,reason:el.querySelector('[data-rec-reason]').value}));const file=body.querySelector('#recSealFile').files[0];if(file&&(!/\.(pdf|jpe?g|png)$/i.test(file.name)||file.size>10*1024*1024))throw Error('请选择不超过10MB的PDF或图片盖章件'); const s=session.respond(active.id,active.revision,answers,{file:file?.name||(air?'本版演示盖章件.pdf':''),note:body.querySelector('#recSealNote').value,confirmed:body.querySelector('#recSealConfirm').checked});success(s,s.state==='confirmed'?'盖章件已随本版对账确认':'已提交差异，待采购公司处理'); }
       if(action==='view-seal') toast('当前页已记录盖章件名称、版本、上传人和时间；正式下载由文件服务承接');
       if(action==='save-resolution'||action==='resubmit') { const decisions=[...body.querySelectorAll('[data-rec-decision]')].map(el=>({id:el.dataset.recDecision,amount:el.querySelector('[data-rec-accepted]').value,reason:el.querySelector('[data-rec-basis]').value})); const s=session.resolve(active.id,active.revision,decisions,action==='resubmit');success(s,action==='resubmit'?'新版本已提交，待供应商重新确认':'已保存处理，对账仍在差异处理中'); }
@@ -237,13 +287,7 @@
     } catch(e) { if(!overlay.hidden)error(e.message);else toast(e.message); }
   });
   body.addEventListener('input',event=>{
-    if(air&&event.target.id==='recAirFind'){
-      const word=event.target.value.trim().toUpperCase();
-      const rows=[...body.querySelectorAll('.rec-air-source')];
-      rows.forEach(el=>el.hidden=!el.textContent.toUpperCase().includes(word));
-      body.querySelector('#recAirEmpty').hidden=rows.some(el=>!el.hidden);
-      return;
-    }
+    if(airDraft?.input(event.target))return;
     dirty=true;const t=event.target;
     if(t.id==='recCandidateKeyword')renderCandidates();
     if(t.id==='recBillKeyword')renderBillCandidates();
@@ -253,6 +297,7 @@
   body.addEventListener('change',event=>{
     if(air&&event.target.id==='recAirFind')return;
     dirty=true;const target=event.target;
+    if(airDraft?.change(target))return;
     if(target.matches('[data-rec-bill-select]')){if(target.checked)candidateIds.add(target.dataset.recBillSelect);else candidateIds.delete(target.dataset.recBillSelect);renderBillCandidates();}
     if(target.id==='recBillCompany'){const company=target.value;body.querySelector('#recBillAgreement').innerHTML=options([...new Set(session.sources().filter(l=>l.company===company).map(l=>l.agreement))]);candidateIds.clear();renderBillCandidates();}
     if(['recBillAgreement','recBillCurrency','recBillStart','recBillEnd'].includes(target.id)){if(target.id==='recBillCurrency')body.querySelector('#recBillTotalLabel').textContent='账单总额（'+target.value+'）';renderBillCandidates();}
@@ -278,6 +323,8 @@
   if(merchant&&window.SupplierPaymentRequestUI)window.SupplierPaymentRequestUI.fromParams(id=>session.get(id),()=>{const id=new URLSearchParams(location.search).get('statementNo');try{detail(session.get(id));}catch(e){toast(e.message);}});
   if(air){
     const original=new URLSearchParams(location.search).get('statement');
-    if(session.list().some(x=>x.id===original))detail(session.get(original));
+    if([...air.direct,...session.list()].some(x=>x.id===original))openRecord(original);
+  }
+  return listRender;
   }
 })();

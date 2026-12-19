@@ -6,16 +6,15 @@ window.createAirTicketEntryViews=function(ctx){
  const input=(label,key,value,type='text')=>'<label class="ao-field"><span>'+esc(label)+'</span><input name="'+key+'" type="'+type+'" value="'+esc(value??'')+'"></label>';
  const select=(label,key,value,options)=>'<label class="ao-field"><span>'+esc(label)+'</span><select name="'+key+'">'+options.map(s=>'<option '+(s===value?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label>';
  const collect=()=>Object.fromEntries([...root.querySelectorAll('#ati-form [name]')].map(el=>[el.name,el.value]));
- const reconciliation='<a class="btn btn-secondary" href="../finance/air-reconciliation.html?kind='+encodeURIComponent('BSP账单')+'">BSP账单对账</a>';
  function menu(mode){
   if(!mode)return '<span class="dropdown table-action-more"><button class="btn btn-secondary table-more-toggle" type="button" data-row-more aria-expanded="false" aria-haspopup="true">导入建单</button><span class="dropdown-menu action-dropdown-menu">'+
    '<button class="dropdown-item" type="button" data-ati="open" data-id="pnr">订座资料建单</button>'+
    '<button class="dropdown-item" type="button" data-ati="open" data-id="daily">BSP日报导入</button>'+
    '<button class="dropdown-item" type="button" data-ad="start">供应商确认单</button></span></span>';
-  if(mode==='PDF账单')return reconciliation;
+  if(mode==='PDF账单')return '';
   if(mode==='供应商确认单')return '<button class="btn btn-primary" type="button" data-ad="start">导入确认单</button>';
   const booking=btn('订座资料建单','open','pnr');
-  return mode==='日报'?reconciliation+booking+btn('导入日报','open','daily',true):booking;
+  return mode==='日报'?booking+btn('导入日报','open','daily',true):booking;
  }
  function steps(){return '<ol class="ao-import-steps">'+['选择资料','核对数据','建单结果'].map((s,i)=>'<li class="'+(i+1===state.step?'current':i+1<state.step?'done':'')+'"><span>'+(i+1)+'</span>'+s+'</li>').join('')+'</ol>';}
 
@@ -66,9 +65,13 @@ window.createAirTicketEntryViews=function(ctx){
  function systemAmount(r){return r.systemCost===null||r.systemCost===undefined?'待补':r.systemCurrency?amount(r.systemCost,r.systemCurrency):Number(r.systemCost).toLocaleString('zh-CN')+'（币种待核）';}
  function result(){if(state.kind==='pdf'){
   const r=state.result,c=T.statementCounts(r.rows);
-  panel(section('账单预核结果',facts([['预核记录',r.id],['账期',r.meta.period],['结算账户',r.meta.account],['账单币种',r.meta.currency],['资料文件',r.file],['核对依据',r.fileNote||'历史预核记录'],['保存时间',r.time],['金额一致',c.same+'条'],['金额差异',c.different+'条'],['待匹配',c.unmatched+'条'],['其他待核',c.pending+'条']])+table(['票号 / 订单','账单金额','系统采购额','核对结果 / 差额','说明'],r.rows.map(x=>'<tr><td>'+esc(x.ticket)+'<span class="ao-line ao-muted">'+esc(x.order||'未匹配订单')+'</span></td><td>'+amount(x.amount,x.currency||r.meta.currency)+'</td><td>'+systemAmount(x)+'</td><td>'+esc(x.result)+'<span class="ao-line ao-muted">'+(x.delta===null?'—':amount(x.delta,x.currency||r.meta.currency))+'</span></td><td>'+esc(x.note||'—')+'</td></tr>'),[220,140,140,160,0])), reconciliation+btn('返回列表','finish','',true));return;
+  panel(section('账单预核结果',facts([['预核记录',r.id],['账期',r.meta.period],['结算账户',r.meta.account],['账单币种',r.meta.currency],['资料文件',r.file],['核对依据',r.fileNote||'历史预核记录'],['保存时间',r.time],['金额一致',c.same+'条'],['金额差异',c.different+'条'],['待匹配',c.unmatched+'条'],['其他待核',c.pending+'条']])+table(['票号 / 订单','账单金额','系统采购额','核对结果 / 差额','说明'],r.rows.map(x=>'<tr><td>'+esc(x.ticket)+'<span class="ao-line ao-muted">'+esc(x.order||'未匹配订单')+'</span></td><td>'+amount(x.amount,x.currency||r.meta.currency)+'</td><td>'+systemAmount(x)+'</td><td>'+esc(x.result)+'<span class="ao-line ao-muted">'+(x.delta===null?'—':amount(x.delta,x.currency||r.meta.currency))+'</span></td><td>'+esc(x.note||'—')+'</td></tr>'),[220,140,140,160,0])), btn('返回列表','finish','',true));return;
   }
-  const {order:o,existing}=state.result,destination=T.orderEntry(o);panel(section(existing?destination.title:'订单草稿已建立',facts([['订单号',o.id],['结算客户',o.customer],['人数 / 航段',o.people.length+'人 / '+o.legs.length+'段'],['订座编号',o.bookingPnr],['订单状态',o.state],['本单销售价',amount(o.sale,o.currency)]])), '<a class="btn btn-secondary" href="'+esc(destination.href)+'">'+destination.label+'</a>'+btn('完成','finish','',true));
+  const {order:o,existing}=state.result,destination=T.orderEntry(o),fromList=root.dataset.page==='air-orders';
+  const orderNumber=fromList?'':'<p class="ao-related">订单号　<a class="ao-link" href="air-order-detail.html?id='+encodeURIComponent(o.id)+'">'+esc(o.id)+'</a></p>';
+  const detail=facts([...(fromList?[['订单号',o.id]]:[]),['结算客户',o.customer],['人数 / 航段',o.people.length+'人 / '+o.legs.length+'段'],['订座编号',o.bookingPnr],['订单状态',o.state],['本单销售价',amount(o.sale,o.currency)]]);
+  const edit=fromList?'<a class="btn btn-secondary" href="'+esc(destination.href)+'">'+destination.label+'</a>':'';
+  panel(section(existing?destination.title:'订单草稿已建立',orderNumber+detail),edit+btn('完成','finish','',true));
  }
  function record(id){const saved=(ctx.getData().ticketIntakes||[]).find(r=>r.kind==='pdf'&&r.id===id);if(!saved)throw Error('核对记录不存在');const result=T.statementRecord(ctx.getData(),saved);state={kind:'pdf',step:3,history:true,meta:result.meta,result};render();}
  function render(){if(state.step===1)source();else if(state.step===2)review();else result();}

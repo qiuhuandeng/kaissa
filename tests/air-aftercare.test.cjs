@@ -69,7 +69,7 @@ test('关账后整票废票保留原记录，重审只冲本次，外部客户�
  Object.assign(o,{contract:'HF12-MONTH',terms:'月结',billingPeriod:'2026-10'});
  const before=B.copy(s.versions);
  const c=submit(db,draft(x));execute(db,c);
- assert.equal(B.settlementImpact(db,c).label,'待补充调整');
+ assert.equal(B.settlementImpact(db,c).label,'待二次结算');
  const n=B.createSupplement(db,s,[c.id],role);n.period='2026-11';settle(db,n);
  assert.deepEqual(s.versions,before);assert.equal(n.versions[0].adjustment.after.profit,0);
  assert.throws(()=>B.createSupplement(db,s,[c.id],role),/重复/);
@@ -95,21 +95,22 @@ test('计调限已推本团原票，航服核价不换原票，审批后业务�
  B.recordBusiness(db,verified,[{key:verified.scope[0],state:'成功',ref:'回执',newTicket:'9991216000999'}],role);
  assert.equal(verified.state,'处理中');assert.equal(apply(key).origin.ticket,'9991216000999');
 });
-test('自担补收和两次成本解锁均不改变接收版本，累计延续历史且不重复推送',()=>{
+test('自担补收和两次成本差额结算均不改变接收版本，累计延续历史且不重复推送',()=>{
  const db=B.seed(),s=db.settlements.find(s=>s.state==='草稿'),o=db.orders[0];settle(db,s);
  const prior=K.source(db,s.id);
  const c=submit(db,draft({db,o},'ADM',{airline:'国航',notice:'ADM12',admAmount:400,handling:'航服自行承担',admDate:today,admReason:'补收'}));
  execute(db,c);const n=B.createSupplement(db,s,[c.id],role);settle(db,n,false);
  assert.equal(n.state,'已结算');assert.throws(()=>B.dispatch(db,n,{},role));
  for(let i=0;i<2;i++){
-  B.requestUnlock(s,['cost'],'成本复核',role);B.review(db,'unlock',s.id,'通过','核对原单',role);B.startRevision(s,role);
-  const lines=B.copy(s.lines);lines[0].cost+=100;
-  B.saveSettlement(db,s,{lines,policy:s.policy,period:s.period,note:'财务核实'},role);settle(db,s,false);
-  assert.equal(s.state,'已结算');assert.equal(s.sentVersion,1);assert.equal(K.source(db,s.id).stamp,prior.stamp);
+  const extra=submit(db,draft({db,o},'ADM',{airline:'国航',notice:'ADM12-'+i,admAmount:100,handling:'航服自行承担',admDate:today,admReason:'再次补收'}));
+  execute(db,extra);
+  const next=B.startSecondSettlement(db,s,role);settle(db,next,false);
+  assert.equal(next.state,'已结算');assert.equal(s.sentVersion,1);assert.equal(K.source(db,s.id).stamp,prior.stamp);
+  assert.equal(next.versions[0].adjustment.before.cost,80400+i*100);
+  assert.equal(next.versions[0].adjustment.after.cost,80500+i*100);
  }
  assert.equal(n.versions[0].adjustment.after.cost,80400);
- assert.equal(s.versions[2].adjustment.before.cost,80500);
- assert.equal(s.versions[2].adjustment.after.cost,80600);
+ assert.equal(s.versions.length,1);assert.equal(s.versions[0].totals.cost,80000);
  assert.equal(B.familyTotals(db,s).totals.profit,400);
 });
 test('同一原票改签部分失败只补失败段，查证不能重复登记已成功段',()=>{

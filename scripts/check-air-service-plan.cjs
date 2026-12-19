@@ -60,14 +60,14 @@ const cases = table('cases', '验', 12);
 const ids = steps.map(s => s.id);
 const headings = [...plan.matchAll(/^### (航\d{2})\s/gm)].map(m => m[1]);
 check(headings.join() === ids.join(), '逐步实施章节与步骤表不一致');
-const views = [...plan.matchAll(/^\| (航服业务|结算对账|航服财务) \| \[([^\]]+)\]/gm)].map(m => m[1] + '/' + m[2]);
+const views = [...plan.matchAll(/^\| (航服业务|结算与对账|航服财务) \| \[([^\]]+)\]/gm)].map(m => m[1] + '/' + m[2]);
 const expectedViews = [
   '航服业务/机票订单', '航服业务/团队供票', '航服业务/机位管理', '航服业务/出票核对', '航服业务/退改处理',
-  '结算对账/业务结算', '结算对账/客户账单', '结算对账/采购对账',
+  '结算与对账/业务结算', '结算与对账/客户对账', '结算与对账/采购对账', '结算与对账/内部对账',
   '航服财务/收款与退款', '航服财务/付款与预付', '航服财务/银行对账', '航服财务/发票管理', '航服财务/凭证核对'
 ];
 check(views.join() === expectedViews.join() && !/^\| (机位采购|客户往来|票务办理|结算与账单) \|/m.test(plan),
-  '核对航服业务五项、结算对账三项及财务下的航服财务五项');
+  '核对航服业务五项、结算与对账四项及财务下的航服财务五项');
 steps.forEach(({ id, detail }, index) => {
   const deps = (detail || '').split(/\s+/);
   check(index === 0 ? detail === '无' : deps.every(d => ids.slice(0, index).includes(d)),

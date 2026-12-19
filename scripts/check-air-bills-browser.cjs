@@ -39,9 +39,22 @@ async function run(browser){
   }
   await act('save-confirm');await p.locator('#ab-drawer.show').waitFor({state:'hidden'});
  }
- async function collect(){await act('prepare');await act('collect');}
+  async function customerAccount(){
+   assert.equal(await p.getByText('客户全部账款',{exact:true}).count(),0);
+   const customer=await p.evaluate(()=>{
+    const {f,bills}=AirBills.load(),b=bills.find(b=>b.id===new URL(location.href).searchParams.get('id'));
+    const id=AirBills.view(f,b).rows[0].orderId;
+    return AirCustomers.load(f).find(c=>AirCustomers.matches(c,f.orders.find(o=>o.id===id))).id;
+   });
+   await go('tour/air-customers.html?id='+encodeURIComponent(customer)+'&view='+encodeURIComponent('账单与款项'));
+  }
+  async function collect(){await act('prepare');await act('collect');}
  async function bank(amount){
-  await link('办理收款');await af('receipt-for-collection');await fill('amount',amount);
+  assert.equal(await p.getByText('办理收款',{exact:true}).count(),0);await tab('收款与分配');
+  const record=p.locator('.bill-details a[href*="collection="]').first();
+  const request=await record.innerText();await record.click();await p.waitForSelector('#af-layer.show,#af-body:visible');
+  assert.equal(await p.locator('[data-af=receipt-for-collection]').count(),0);
+  await go('finance/air-funds.html?collection='+encodeURIComponent(request));await af('receipt-for-collection');await fill('amount',amount);
   if(amount===7000)await fill('payer','京华会务代付单位（演示）');
   await af('register');await p.locator('#af-allocation-summary').waitFor();
  }
@@ -63,20 +76,20 @@ async function run(browser){
   assert.deepEqual(await p.evaluate(()=>AirFunds.load().links.find(p=>p.billContract==='YH-MONTH-01').lines.map(l=>l.amount)),[5000,6000]);
   console.log('原月结 5,000 与 6,000 从清单、详情都无法直接申请，整单退回后第二版确认，按余额生成申请');
   await reset();
-  assert.equal(await exists('a.nav-item[data-route-href]'),8);
-  assert.equal((await text('a.nav-item.active')).trim(),'客户账单');
+  assert.equal(await exists('a.nav-item[data-route-href]'),9);
+  assert.equal((await text('a.nav-item.active')).trim(),'客户对账');
   for(const width of [1440,1024,768]){
    await p.setViewportSize({width,height:960});
    assert.ok(await p.evaluate(()=>{
     const t=document.querySelector('.bill-list'),wrap=t.parentElement;
-    wrap.scrollLeft=0;const end=t.rows[1].cells[7].getBoundingClientRect();
+    wrap.scrollLeft=0;const end=t.rows[1].cells[t.rows[1].cells.length-1].getBoundingClientRect();
     return document.documentElement.scrollWidth<=innerWidth+1&&end.right<=wrap.getBoundingClientRect().right+1&&end.width>70;
    }),'列表宽度 '+width);
   }
   await p.setViewportSize({width:1440,height:960});await shot('01-list');
   await select('range','历史未清');await act('search');assert.equal(await exists('.bill-list tbody tr'),1);assert.match(await text(),/3,600.00/);
-  await act('reset');await open('BC-09');assert.match(await text(),/原票补差/);assert.match(await text(),/服务费减免/);await shot('07-adjustment');
-  await link('客户全部账款');await p.locator('#air-customers .ac-header').waitFor();assert.match(await text('#air-customers'),/3,900.00/);assert.match(await text('#air-customers'),/历史账单未收 3,600.00/);
+  await act('reset');await open('BC-09');assert.match((await text('.bill-progress')).replace(/\s/g,''),/二次结算增加¥500.00二次结算减少¥200.00/);assert.match(await text(),/原票补差/);assert.match(await text(),/服务费减免/);await shot('07-adjustment');
+  await customerAccount();await p.locator('#air-customers .ac-header').waitFor();assert.match(await text('#air-customers'),/3,900.00/);assert.match(await text('#air-customers'),/历史账单未收 3,600.00/);
   await go(entry);await fill('keyword','JH-0916');await act('search');assert.equal(await exists('.bill-list tbody tr'),1);
   await open('JH-HF-09');assert.equal(await exists('.bill-table tbody tr'),3);
   assert.equal(await exists('a[href*="air-settlement.html?id=HFJS09-T01"]'),2);
@@ -91,7 +104,7 @@ async function run(browser){
   await shot('03-allocation');await af('receipt-handle');
   assert.match(await text('#af-body'),/京华会务代付单位/);await back();
   assert.deepEqual(await result(),{state:'收款中',paid:7000,left:[0,4000,1000],requests:1,original:0});
-  await tab('账单明细');await shot('04-balance');await link('客户全部账款');await p.locator('#air-customers .ac-header').waitFor();
+  await tab('账单明细');await shot('04-balance');await customerAccount();await p.locator('#air-customers .ac-header').waitFor();
   assert.match(await text('#air-customers'),/5,000.00/);await shot('05-customer');
   await click('#air-customers a[href*="air-bills.html?id="]');await link(ids[2]);await p.locator('#air-orders-app a[href*="air-bills.html?id="]').waitFor();
   assert.match((await text('#air-orders-app')).replace(/\s/g,''),/未收金额¥1,000.00/);
@@ -99,13 +112,14 @@ async function run(browser){
   assert.deepEqual(await result(),{state:'已收清',paid:12000,left:[0,0,0],requests:1,original:0});
   await p.reload();assert.equal(await exists('[data-bill=prepare]'),0);assert.equal(await exists('[data-bill=collect]'),0);
   assert.equal(await exists('a[href*="air-funds.html?receipt="]'),4);await shot('06-cleared');
-  await link('客户全部账款');await p.locator('#air-customers .ac-header').waitFor();assert.match((await text('#air-customers')).replace(/\s/g,''),/已收12,000.00未收0.00/);
+  await customerAccount();await p.locator('#air-customers .ac-header').waitFor();assert.match((await text('#air-customers')).replace(/\s/g,''),/已收12,000.00未收0.00/);
   for(const id of ids){
    await go('tour/air-order-detail.html?id='+id+'&tab='+encodeURIComponent('收付款'));
    assert.match((await text('#air-orders-app')).replace(/\s/g,''),/未收金额¥0.00/);
    assert.equal(await exists('#air-orders-app a[href*="air-bills.html?id="]'),1);
   }
-  await go('finance/air-settlement.html?id=HFJS09-T01');await click('[data-ab=tab][data-id=收付明细]');await link('查看客户账单');await p.locator('.bill-list').waitFor();assert.equal(await exists('.bill-list tbody tr'),1);
+  await go('finance/air-settlement.html?id=HFJS09-T01');await click('[data-ab=tab][data-id=收付明细]');assert.equal(await p.getByText('查看客户账单',{exact:true}).count(),0);assert.match(await text('#ab-drawer-body'),/HFZD09-T02/);
+  await go(entry+'?keyword=JH-0916');await p.locator('.bill-list').waitFor();assert.equal(await exists('.bill-list tbody tr'),1);
   console.log('客户导出三行、两份结算，第三方到账 7,000 分给团队 6,000 和散客 1,000，余 4,000 与 1,000 再收清，客户和原订单余额一致');
   await reset();await open('JH-HF-09');await issue();await confirm('分行确认');await collect();
   assert.equal(await p.evaluate(()=>AirFunds.load().links.find(p=>p.billContract==='JH-HF-09').lines.length),2);

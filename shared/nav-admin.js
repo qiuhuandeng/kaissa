@@ -17,6 +17,7 @@
         { title: "港口", href: "resource/resource-cruise-ports.html" },
       ] },
     ] },
+    { title: "客户管理", icon: "users", children: [{ title: "会员档案", href: "members.html" },{ title: "企业客户", href: "../merchant/customer/enterprise-list.html" }] },
     { title: "供应商管理", icon: "handshake", children: [
       { title: "供应商档案", href: "suppliers.html" },
       { title: "合作申请", href: "supplier-requests.html" },
@@ -181,6 +182,7 @@
   const pageOwners = {
     "contract-template-edit.html": { href: "contract-templates.html", title: "合同模板" },
     "approval-template-edit.html": { href: "approval-config.html", title: "审批模板编辑" },
+    "member-detail.html": { href:"members.html", title:"会员详情" },
     "supplier-detail.html": { href: "suppliers.html", title: "供应商详情" },
     "supplier-contract-template-edit.html": { href: "supplier-contract-templates.html", title: "协议模板编辑" },
     "org_company_modal.html": { href: "org.html", title: "编辑主体公司" },
@@ -1163,7 +1165,7 @@
 
   function navigateTo(href) {
     const target = resolveNavigationTarget(href);
-    if (target.protocol === "file:" || document.documentElement.dataset.fullPageNavigation === "true" || target.pathname.endsWith("/approval-template-edit.html") || target.pathname.includes("/admin/resource/resource-cruise-")) {
+    if (/\/(members|member-detail|enterprise-list)\.html$/.test(target.pathname)||document.querySelector("#centerApp")||target.protocol === "file:" || document.documentElement.dataset.fullPageNavigation === "true" || target.pathname.endsWith("/approval-template-edit.html") || target.pathname.includes("/admin/resource/resource-cruise-")) {
       window.location.href = target.href;
       return;
     }

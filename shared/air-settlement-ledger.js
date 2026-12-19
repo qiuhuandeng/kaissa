@@ -40,7 +40,7 @@
     people:[{id:'PT10',name:'陈安',docNo:'DEMO-PT10'}],legs:[{id:'L1',date:debit.date,flight:'CA931',from:'PEK',to:'FRA'}],
     tickets:[{personId:'PT10',legId:'L1',ticket:'9998012180010',pnr:'PTDEMO',airlineNo:debit.airlineOrder,state:'已出票'}]});
   }
-  // 已结订单后来有费用减免，便于从原单核对补充调整。
+  // 已结订单后来有费用减免，便于从原单核对二次结算。
   const late=db.orders.find(o=>o.id==='HF20261018F10');
   if(late&&!db.settlements.some(s=>s.lines.some(l=>l.orderId===late.id))&&db.changes.some(c=>c.effective&&c.orderId===late.id)){
    const line=B.lineFrom({...db,changes:[]},late),k=B.scopeOf(late),at='2026/10/17 16:00';
@@ -190,7 +190,7 @@
    const more=additions.filter(a=>a.orderId===l.orderId);
    const combined=total([l,...more]);
    const entry={...l,sale:combined.sale,cost:combined.cost,changeIds:[...(l.changeIds||[]),...more.flatMap(a=>a.changeIds||[])]};
-   // 补充调整单只比本次增减，不能拿整张票的价款和一次退费比较。
+   // 二次结算单只比本次增减，不能拿整张票的价款和一次退费比较。
    let basis;
    if(s.parent){
     const c=db.changes.find(x=>x.id===l.changeIds?.[0]&&x.orderId===l.orderId&&x.effective);
@@ -258,6 +258,22 @@
   if(o.installments?.length)return '分次收款';
   return o.clientTerms?.terms||o.terms||'';
  }
+ function ticketProgress(db,o){
+  if(o.state==='已取消')return '取消定损';
+  const states=B.ticketOrder(db,o).tickets.map(t=>B.currentTicket(db,o,t).state);
+  if(!states.length)return o.state==='已作废'?'已废票':'待出票';
+  const count=state=>states.filter(x=>x===state).length;
+  if(count('已退票'))return count('已退票')===states.length?'已退票':'部分退票';
+  if(count('已废票'))return count('已废票')===states.length?'已废票':'部分废票';
+  return count('已出票')===states.length?'已出票':count('已出票')?'部分出票':'待出票';
+ }
+ function adjustmentName(c){
+  if(['退票','减员','废票'].includes(c.type))return c.type+'调减';
+  if(c.type==='ADM')return '航司补收';
+  if(c.saleDelta>0&&c.costDelta>=0)return '补收';
+  if(c.saleDelta<0&&c.costDelta<=0)return '费用调减';
+  return '其他调整';
+ }
  function rollup(ctx,orders,s){
   const dates=orders.map(o=>orderDates(ctx,o));
   const pending=ctx.db.changes.filter(c=>c.effective&&(c.saleDelta||c.costDelta)&&orders.some(o=>o.id===c.orderId)&&!ctx.used.has(c.id));
@@ -270,11 +286,16 @@
   const gaps=distinct(currentLines.map(costGap));
   const reason=distinct([scope.internal&&!scope.ref?'缺通行号':'',scope.unit==='外部委托团'&&!scope.ref?'缺委托团号':'',
    ...gaps,currentLines.some(l=>!B.number(l.sale))?'缺销售金额':'',...orders.flatMap((o,i)=>[
-   o.state==='已取消'?'取消定损':o.tickets?.length&&B.ticketOrder(ctx.db,o).tickets.every(t=>B.currentTicket(ctx.db,o,t).state==='已废票')?'已废票':o.tickets?.some(t=>t.state==='已出票')?(o.tickets.every(t=>t.state==='已出票')?'已出票':'部分出票'):'',
-   orderLines[i].paid>0?'已付款':'',o.state==='已取消'&&o.cancellation?.state!=='已确认'||o.reductions?.some(x=>x.state==='待定损')?'待定损':'',
-   !['已出票','已取消','已作废'].includes(o.state)&&!o.tickets?.some(t=>t.state==='已出票')?'待出票':''
+   ticketProgress(ctx.db,o),
+   o.state==='已取消'&&o.cancellation?.state!=='已确认'||o.reductions?.some(x=>x.state==='待定损')?'待定损':''
   ])]);
-  if(pending.length)reason.push('新增费用 '+pending.length+' 笔');
+  const changes=pending.map(adjustmentName);
+  for(const name of distinct(changes))reason.push(name+' '+changes.filter(x=>x===name).length+' 笔');
+  const amounts=total(orderLines);
+  const paidBefore=orderLines.some(l=>l.paid>0||l.payments.length);
+  const paymentState=!B.number(amounts.cost)?'付款待核':amounts.paid>amounts.cost?'待收回':
+    amounts.cost===0?'无需付款':!amounts.paid?'未付':amounts.paid<amounts.cost?'部分已付':'已付清';
+  reason.push(paymentState);
   if(s?.delivery?.state==='已退回')reason.push('履约退回');
   const omitted=orders.filter(o=>s&&!s.lines.some(l=>l.orderId===o.id));
   if(omitted.length)reason.push('未纳入 '+omitted.length+' 单');
@@ -282,7 +303,7 @@
   const t=active?alignment(ctx,s):s&&!late?current(ctx,s):total(orderLines);
   if(t.differences?.length)reason.push('原单差额 '+t.differences.length+' 笔');
   const terms=distinct(orders.map(paymentTerms)).join('、');
-  return {s,orders,ids,scope,state,reason,terms,pending,t,customer:first.customer,currency:first.currency,
+  return {s,orders,ids,scope,state,reason,terms,pending,t,paidBefore,paymentState,customer:first.customer,currency:first.currency,
     start:distinct(dates.map(d=>d.start)).sort()[0],end:distinct(dates.map(d=>d.end)).sort().at(-1),
     trade:distinct(dates.flatMap(d=>d.trade)).sort(),product:distinct(orders.map(o=>o.productName)).join('、'),
     department:distinct(orders.map(o=>o.department||o.retailSource?.unit)).join('、')};
@@ -317,7 +338,11 @@
   return items.filter(r=>{
    if(query.state&&query.state!==r.state)return false;
    if(query.unit&&r.scope.unit!==query.unit)return false;
-   if(query.reason==='成本待核'){
+   if(query.reason==='有付款记录'||query.reason==='已付款'){
+    if(!r.paidBefore)return false;
+   }else if(query.reason==='待结调整'||query.reason==='新增费用'){
+    if(!r.pending.length)return false;
+   }else if(query.reason==='成本待核'){
     if(!r.reason.some(x=>['缺成本金额','缺采购依据','成本未确认','日报待核'].includes(x)))return false;
    }else if(query.reason&&!r.reason.some(reason=>reason.startsWith(query.reason)))return false;
    if(query.keyword&&![r.customer,r.s?.id,r.s?.group,r.scope.ref,r.product,...r.ids,...r.orders.flatMap(o=>[o.sourceOrder,o.bookingAirlineNo,...(o.tickets||[]).flatMap(t=>[t.ticket,t.airlineNo])]),...r.pending.map(c=>c.id)].join(' ').toLowerCase().includes(query.keyword.trim().toLowerCase()))return false;
@@ -325,7 +350,7 @@
    return !(query.from||query.to)||dates.some(d=>d&&(!query.from||d>=query.from)&&(!query.to||d<=query.to));
   });
  }
- // 每行是完整的结算范围。退回、调整和授权修订须在原单核对意见或授权。
+ // 每行是完整的结算范围。退回和二次结算须逐单核对意见或金额依据。
  function batchItem(ctx,row,role){
   const {s,scope,ids,orders}=row;
   if(!['未提','草稿'].includes(row.state)||s&&(s.kind==='调整'||s.revision||s.versions.length))return null;

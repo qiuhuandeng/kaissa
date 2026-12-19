@@ -2,7 +2,7 @@
  'use strict';const R=window.CaesarCruiseSalesRules,M=window.CaesarCruiseRooms,e=R.escape,money=n=>'¥'+Number(n||0).toLocaleString('zh-CN');
  let mode='另收',planName='',expiry='',deposit=null,depositDate='',balanceDate='',supplyContext=null;
  function initRow(row){row.rooms=[{people:[{kind:'adult',age:35,basis:'position'},{kind:'adult',age:35,basis:'position'}]}];sync(row);return row;}
- function sync(row){if(!row.rooms)initRow(row);const size=Math.max(1,Math.min(30,Number(row.cabinCount||1)));while(row.rooms.length<size)row.rooms.push({people:[{kind:'adult',age:35,basis:'position'},{kind:'adult',age:35,basis:'position'}]});row.rooms.length=size;const people=row.rooms.flatMap(r=>r.people);row.adultOccupancy=people.filter(p=>p.kind==='adult').length;row.childNoBerth=people.filter(p=>p.kind==='child'&&p.basis==='childNoBerth').length;row.childOccupancy=people.length-row.adultOccupancy-row.childNoBerth;row.thirdFourth=0;row.portTax=people.length;row.cabinCount=size;}
+ function sync(row){if(!row.rooms)initRow(row);const size=Math.max(1,Math.trunc(Number(row.cabinCount)||1));while(row.rooms.length<size)row.rooms.push({people:[{kind:'adult',age:35,basis:'position'},{kind:'adult',age:35,basis:'position'}]});row.rooms.length=size;const people=row.rooms.flatMap(r=>r.people);row.adultOccupancy=people.filter(p=>p.kind==='adult').length;row.childNoBerth=people.filter(p=>p.kind==='child'&&p.basis==='childNoBerth').length;row.childOccupancy=people.length-row.adultOccupancy-row.childNoBerth;row.thirdFourth=0;row.portTax=people.length;row.cabinCount=size;}
  function context(name){if(name!==planName){planName=name;mode=R.plan(name).feeMode;}return R.plan(name);}
  function quoteRow(row,rates){sync(row);return row.rooms.map((room,i)=>Object.assign({title:row.spec+' · 第'+(i+1)+'间',meta:room.people.length+'人／1间'},R.quoteRoom(room,rates,mode)));}
  function importedRooms(){
@@ -19,9 +19,12 @@
    '<option value="">交计调安排</option>'+unavailable+candidates.map(option=>'<option value="'+e(option.no)+'"'+(option.no===selected?' selected':'')+'>'+e(option.no+(option.deck?' · '+option.deck+'层':'')+' · 最多'+option.capacity+'人')+'</option>').join('')+'</select>'+
    (!candidates.length&&!selected?'<span class="text-muted">当前舱型暂无合适房号</span>':'')+'</label>';
  }
+ const roomPages=new WeakMap();
  function roomHtml(row,rates,allRows=[row]){
+ const pageSize=10,pages=Math.ceil(row.rooms.length/pageSize),page=Math.min(roomPages.get(row)||0,pages-1),offset=page*pageSize;
+ const pagesHtml=pages<=1?'':'<label>舱房明细　<select class="form-control" style="width:165px;display:inline-block" data-room-page="'+e(row.id)+'">'+Array.from({length:pages},(_,i)=>'<option value="'+i+'" '+(page===i?'selected':'')+'>第 '+(1+i*pageSize)+'–'+Math.min(row.rooms.length,(i+1)*pageSize)+' 间</option>').join('')+'</select>　共 '+row.rooms.length+' 间</label>';
  const available=importedRooms(),allRooms=allRows.flatMap(r=>r.rooms||[]);
- return '<tr class="cruise-room-expansion"><td colspan="5">'+row.rooms.map((room,i)=>'<details class="cruise-room-details" open><summary>第'+(i+1)+'间 · '+room.people.length+'人 · '+money(R.quoteRoom(room,rates,mode).total)+'</summary>'+picker(row,room,i,allRooms,available)+'<div class="table-wrap"><table class="cruise-room-table"><thead><tr><th>同舱顺序</th><th>游客类型</th><th>'+ (rates.pricingVersion===2?'年龄（月）':'年龄（岁）') +'</th><th>船票计价</th><th>船票金额</th><th>操作</th></tr></thead><tbody>'+room.people.map((p,j)=>{
+ return '<tr class="cruise-room-expansion"><td colspan="5">'+pagesHtml+row.rooms.slice(offset,offset+pageSize).map((room,j)=>{const i=offset+j;return '<details class="cruise-room-details" open><summary>第'+(i+1)+'间 · '+room.people.length+'人 · '+money(R.quoteRoom(room,rates,mode).total)+'</summary>'+picker(row,room,i,allRooms,available)+'<div class="table-wrap"><table class="cruise-room-table"><thead><tr><th>同舱顺序</th><th>游客类型</th><th>'+ (rates.pricingVersion===2?'年龄（月）':'年龄（岁）') +'</th><th>船票计价</th><th>船票金额</th><th>操作</th></tr></thead><tbody>'+room.people.map((p,j)=>{
  const attrs=' data-cruise-row="'+e(row.id)+'" data-room="'+i+'" data-person="'+j+'"';
  const line=R.quoteRoom({people:room.people},rates,mode).lines[j];
  const modern=rates.pricingVersion===2;
@@ -30,7 +33,7 @@
  const ageInput='<input class="form-control" aria-label="儿童年龄（'+(modern?'月':'岁')+'）" type="number" min="0" max="'+(modern?215:17)+'" value="'+age+'" data-cruise-person="'+ageField+'"'+attrs+'>';
  const cost=line.amount;
  return '<tr><td>第'+(j+1)+'人</td><td><select class="form-control" data-cruise-person="kind"'+attrs+'><option value="adult"'+(p.kind==='adult'?' selected':'')+'>成人</option><option value="child"'+(p.kind==='child'?' selected':'')+'>儿童</option></select></td><td>'+(p.kind==='child'?ageInput:'—')+'</td><td>'+(p.kind==='child'&&!modern?'<select class="form-control" data-cruise-person="basis"'+attrs+'><option value="position"'+(p.basis==='position'?' selected':'')+'>第'+(j+1)+'人价</option><option value="child"'+(p.basis==='child'?' selected':'')+'>儿童价</option><option value="childNoBerth"'+(p.basis==='childNoBerth'?' selected':'')+(rates.childNoBerth==null?' disabled':'')+'>儿童不占床价'+(rates.childNoBerth==null?'（未配置）':'')+'</option></select>':tier)+'</td><td>'+money(cost)+'</td><td><button class="table-link" type="button" data-cruise-remove-person'+attrs+(room.people.length===1?' disabled':'')+'>移除</button></td></tr>';
- }).join('')+'</tbody></table></div><div class="cruise-room-actions"><span class="text-muted">最多'+rates.maximum+'人，儿童计入入住人数</span><div><button class="table-link" type="button" data-cruise-add-person="adult" data-cruise-row="'+e(row.id)+'" data-room="'+i+'"'+(room.people.length>=rates.maximum?' disabled':'')+'>＋成人</button> <button class="table-link" type="button" data-cruise-add-person="child" data-cruise-row="'+e(row.id)+'" data-room="'+i+'"'+(room.people.length>=rates.maximum?' disabled':'')+'>＋儿童</button></div></div></details>').join('')+'</td></tr>';}
+ }).join('')+'</tbody></table></div><div class="cruise-room-actions"><span class="text-muted">最多'+rates.maximum+'人，儿童计入入住人数</span><div><button class="table-link" type="button" data-cruise-add-person="adult" data-cruise-row="'+e(row.id)+'" data-room="'+i+'"'+(room.people.length>=rates.maximum?' disabled':'')+'>＋成人</button> <button class="table-link" type="button" data-cruise-add-person="child" data-cruise-row="'+e(row.id)+'" data-room="'+i+'"'+(room.people.length>=rates.maximum?' disabled':'')+'>＋儿童</button></div></div></details>'}).join('')+'</td></tr>';}
  function supply(c,rows=[]){
   if(supplyContext?.v?.id!==c.v?.id)for(const row of rows)for(const room of row.rooms||[])delete room.roomNo;
   supplyContext=c;
@@ -68,6 +71,9 @@
   return '<div class="cruise-booking-plan"><div><strong>'+e(p.name)+'</strong><p class="cruise-booking-note">'+e(p.shore)+' · '+e(p.attachment)+'</p>'+(first?'':'<p class="cruise-booking-note">当前为参考报价，售价待确认后方可保舱。</p>')+status+'</div></div>';
  }
  function change(event,rows){const t=event.target;
+  if(t.hasAttribute('data-room-page')){
+   const row=rows.find(r=>String(r.id)===t.dataset.roomPage);if(row)roomPages.set(row,+t.value);return true;
+  }
   if(t.matches('[data-cruise-room-picker]')){const row=rows.find(r=>r.id===t.dataset.cruiseRow);const room=row.rooms[t.dataset.room];room.roomNo=t.value;return true;}
   if(t.matches('[data-cruise-person]')){const row=rows.find(r=>r.id===t.dataset.cruiseRow),p=row.rooms[t.dataset.room].people[t.dataset.person];p[t.dataset.cruisePerson]=/^age/.test(t.dataset.cruisePerson)?Number(t.value):t.value;if(t.dataset.cruisePerson==='kind'){p.basis='position';p.age=p.kind==='child'?8:35;p.ageMonths=p.kind==='child'?36:420;}sync(row);return true;}return false;}
  function click(event,rows){if(event.target.closest('[data-cruise-deck]')){void openDeckPlan();return false;}const t=event.target.closest('[data-cruise-add-person],[data-cruise-remove-person]');if(!t)return false;const row=rows.find(r=>r.id===t.dataset.cruiseRow),room=row.rooms[t.dataset.room];if(t.hasAttribute('data-cruise-remove-person')){if(room.people.length>1)room.people.splice(Number(t.dataset.person),1);}else room.people.push({kind:t.dataset.cruiseAddPerson,age:t.dataset.cruiseAddPerson==='child'?8:35,ageMonths:t.dataset.cruiseAddPerson==='child'?36:420,basis:'position'});sync(row);return true;}

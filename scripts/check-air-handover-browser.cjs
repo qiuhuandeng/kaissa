@@ -37,7 +37,7 @@ async function visit(browser,key,scenario){
   await p.waitForSelector('.ao-import-selected:has-text("BSP-HF15.csv")');await ai('next');
  };
  async function approval(id,pass=true){
-  await click('a[href*="approvals.html?business=air"][href*="'+id+'"]');
+  await go('approval/approvals.html?business=air&kind=settlement&id='+id);
   await click('[data-ab=decision][data-id$="'+(pass?'通过':'退回')+'"]');
   if(pass){await ab('review','settlement|'+id);await click('[data-ab=decision][data-id$="通过"]');}
   await byName('返回原结算');await p.waitForSelector('.ab-summary');
@@ -74,7 +74,8 @@ async function individual(t){
  await go(orders);await p.fill('#ao-q',o.businessNo);await ao('search');await ao('confirm-review',id);
  await p.fill('#ao-layer [data-field=quoteProof]','旅客确认 '+o.businessNo);await ao('confirm-order',id);await ao('detail',id);
  await ao('tab','收付款');await ao('collect-order');await af('collection-submit');
- await click('#af-drawer a[href*="collection="]');await p.waitForURL(/air-funds/);await af('pay-result');await af('save-pay');
+ const collection=await text('#af-body dt:text-is("申请单号") + dd');
+ await go(funds+'?collection='+encodeURIComponent(collection));await af('pay-result');await af('save-pay');
  const receipt=await p.evaluate(id=>{const f=AirFunds.load(),r=f.claims.find(c=>c.lines.some(l=>l.orderId===id));return f.receipts.find(x=>x.id===r.receipt)},id);
  assert.equal(receipt.amount,6000);log('原单收款',[id,o.businessNo,receipt.id,receipt.amount]);
  await click('[data-original-order="'+id+'"]');await ao('issue');
@@ -96,7 +97,7 @@ async function individual(t){
  log('日报',daily);assert.deepEqual(daily.slice(1),[5600,true]);
  assert.match(await text('#ao-layer-body'),/核对采购额2行/);
  const original='tour/air-order-detail.html?id='+id;
- await go(original);await ao('tab','结算日志');await byName('核对应结业务');await ab('create-settlement');await p.waitForSelector('.ab-summary');
+ await go(original);await ao('tab','结算日志');await go(settle+'?order='+id);await ab('create-settlement');await p.waitForSelector('.ab-summary');
  const sid=param();assert.ok(sid);assert.ok(await p.isDisabled('[data-ab=submit-settlement]'));assert.match(await text(),/采购成本未确认/);
  await ab('edit-settlement');await choose('confirmed','1');if(await p.locator('[name=dailyReviewed]').count())await choose('dailyReviewed','1');
  await fill('basis','两张原票与日报一致');await ab('save-settlement');await ab('submit-settlement');await approval(sid);
@@ -109,8 +110,10 @@ async function individual(t){
  const csv=[header,...lines.map(l=>[l.ticket,'出票',day,2800].join(','))].join('\n');
  await p.setInputFiles('#ar-file',{name:'ticket.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
  await p.waitForTimeout(350);await ar('apply-import');await click('#ar-footer [data-ar=close]');await ar('suggest');
- await ar('submit');await byName('进入复核');await ar('review');await ar('approve');await byName('返回本期对账');
- await ar('payment');await ar('connect-payment');await p.waitForURL(/air-funds/);const src=param('source');log('账期扣款',src);
+ const sheet=param();await ar('submit');await go('approval/approvals.html?business=airrecon&id='+sheet);await ar('review');await ar('approve');await byName('返回本期对账');
+ await ar('payment');await ar('connect-payment');assert.match(p.url(),/air-reconciliation/);
+ const src=await p.evaluate(id=>AirReconciliation.load().sheets.find(s=>s.id===id).paymentSource,sheet);assert.ok(src);log('账期扣款',src);
+ await go(funds+'?tab=付款办理&keyword='+encodeURIComponent(src)+'&source='+encodeURIComponent(src));
  // 账期已带出申请，直接核两张票的分摊，不能在抽屉背后再次发起请款。
  await p.locator('#af-drawer [data-af="account"][data-id="'+src+'"]').waitFor({state:'visible'});
  const request=await text('#af-drawer');

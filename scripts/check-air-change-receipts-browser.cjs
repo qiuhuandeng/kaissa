@@ -125,7 +125,8 @@ async function run(browser){
   assert.deepEqual(result.results.map(r=>r.attempts.length),[1,1,1,2,2]);
   assert.notEqual(result.results[3].request,mixed.results[3].request);
   assert.equal(result.effective,true);assert.equal(result.customer.amount,1500);assert.equal(result.supplier.amount,1200);
-  assert.equal(await p.locator('#ab-drawer-footer a[href*="air-funds"]').count(),1);
+  assert.equal(await p.locator('#ab-drawer-footer a[href*="air-funds"]').count(),0);
+  assert.match(await p.innerText('#ab-drawer-body'),/1,500/);
   assert.equal(await p.locator('[data-ab=business],[data-ab=query-business]').count(),0);
   pass('分别登记一人成功、一人失败、一人待查。沿原请求查证，仅失败人段重办。客户 1500、采购 1200 各计一次');
   await close();

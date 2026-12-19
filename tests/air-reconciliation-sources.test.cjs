@@ -175,3 +175,102 @@ test('平台退款缺原扣款号只留待查，不能填客票号替代扣款�
  const r=R.rows(s)[0];assert.equal(r.issue,'原扣款不明');
  assert(!R.resolutionOptions(r).includes('原单调整已核实'));
 });
+
+function postedGroup(){
+ const b=B.load(),k={receipts:[]},db=R.seed();
+ const original=b.settlements.find(x=>x.internal&&!x.parent);
+ const version=(sale,cost,period='2026-10')=>({version:1,lines:[{orderId:'HF-Y',sale,cost}],totals:{sale,cost},period,at:'2026-10-19'});
+ Object.assign(original,{sentVersion:1,versions:[version(81000,80000)],state:'已结算'});
+ const adjustment={...original,parent:original.id,kind:'调整',id:'HFJT-100',versions:[version(-500,-400)]};
+ b.settlements.push(adjustment);
+ return {b,k,db,original,adjustment,version,legal:{relation:'跨法人',sellerLegal:original.company,buyerLegal:original.customer}};
+}
+test('内部对账只归集已推送部分，账期、币种和接收公司分别核对',()=>{
+ const {b,k,db,original,adjustment,version}=postedGroup();
+ const queue=()=>X.internalQueue(db,b,k);
+ assert.equal(queue().length,1);
+ assert.deepEqual(queue()[0].system.map(x=>x.amount).sort((a,b)=>a-b),[-500,81000]);
+ assert.equal(queue()[0].externalCost,79600);
+ adjustment.sentVersion=0;
+ assert.deepEqual(queue()[0].internalRefs,[original.id]);
+ adjustment.sentVersion=1;adjustment.versions=[version(250,100,'2026-11')];
+ const other='其他接收公司';
+ b.settlements.push({...original,id:'HFJS-USD',currency:'USD'},{...original,id:'HFJS-OTHER',customer:other,receiver:other});
+ assert.equal(queue().length,4);
+ assert.equal(queue().find(x=>x.period==='2026-11').system[0].amount,250);
+ original.sentVersion=0;
+ assert.equal(queue().length,2);
+});
+test('内部对账保留原记录，不自动确账，同期后到的二次结算只增加新差额',()=>{
+ const {b,k,db,original,adjustment,legal}=postedGroup();
+ adjustment.sentVersion=0;
+ const count=db.sheets.length,scope=X.internalQueue(db,b,k)[0];
+ assert.equal(db.sheets.length,count);
+ assert.throws(()=>X.startInternal(db,scope,{...legal,relation:''},role,b,k),/法人/);
+ assert.equal(db.sheets.length,count);
+ const s=X.startInternal(db,scope,legal,role,b,k);
+ assert.equal(s.state,'待核对');assert.equal(s.external.length,0);
+ assert.throws(()=>R.submit(s,role),/双方/);
+ assert.throws(()=>X.startInternal(db,scope,legal,role,b,k),/已有对账单/);
+ assert.equal(X.internalQueue(db,b,k).length,0);
+ adjustment.sentVersion=1;
+ assert.deepEqual(X.internalQueue(db,b,k)[0].internalRefs,[adjustment.id]);
+ const late=X.startInternal(db,X.internalQueue(db,b,k)[0],legal,role,b,k);
+ assert.deepEqual(late.system.map(x=>x.amount),[-500]);
+ assert.deepEqual(X.internal(s,b,k).system.map(x=>x.ref),[original.id]);
+ assert.equal(X.internalQueue(db,b,k).length,0);
+});
+test('已推送结算或接收版本变化时重核，旧接收版本不自动匹配',()=>{
+ const {b,k,db,original,legal}=postedGroup();
+ const scope=X.internalQueue(db,b,k)[0];
+ k.receipts.push({id:original.id,accepted:{company:original.company,customer:original.customer,group:original.group,currency:original.currency,
+   parts:[{id:original.id,amount:81000,period:'2026-10',version:2}]}});
+ assert.throws(()=>X.startInternal(db,scope,legal,role,b,k),/已变化/);
+ const fresh=X.internalQueue(db,b,k)[0],s=X.startInternal(db,fresh,legal,role,b,k);
+ assert.deepEqual(s.matches,{});
+ assert.equal(R.rows(s)[0].issue,'通行号或版本不符');
+});
+
+test('履约退回与未接收可区分，首次接收更新只匹配新增的同号同版同额记录',()=>{
+ const {b,k,db,original,adjustment,legal}=postedGroup(),K=require('../shared/air-internal-cost-model');
+ adjustment.sentVersion=0;
+ const sent=K.source(b,original.id);
+ k.receipts.push({id:original.id,rejected:{stamp:sent.stamp,note:'原单退回'}});
+ const s=X.startInternal(db,X.internalQueue(db,b,k)[0],legal,role,b,k);
+ assert.deepEqual(s.returnedRefs,[original.id]);
+ k.receipts[0]={id:original.id,accepted:sent};
+ X.sync(s,X.internal(s,b,k),role);
+ assert.deepEqual(s.returnedRefs,[]);
+ assert.equal(R.rows(s)[0].issue,'金额一致');
+ R.unmatch(s,s.external[0].id,role);
+ X.sync(s,X.internal(s,b,k),role);
+ assert.deepEqual(s.matches,{});
+});
+
+test('日历待导入项不占用对账单，改账期名称不能重复包含已有交易日',()=>{
+ const d=R.seed(),prior=d.sheets.length,slots=R.pendingPeriods(d);
+ assert.equal(slots.length,1);assert.equal(slots[0].state,'待导入');assert.equal(d.sheets.length,prior);
+ const original=sheet(2);
+ assert.equal(R.scopeMatch(d,{...original,period:'另一个名称'}).exact.id,original.id);
+ assert.throws(()=>R.create(d,{...original,period:'新账期',from:'2026-10-30',to:'2026-11-05'},role),/已有对账单/);
+ assert.equal(R.scopeMatch(d,{...original,account:'其他账户'}).overlap.length,0);
+});
+test('资料不全时不把系统原单当成对方漏单，补齐后再按两侧逐笔判断',()=>{
+ const s=blank(2),[a,b]=X.demo(s);
+ R.addRows(s,'system',[a,b],role);
+ assert(R.rows(s).every(r=>r.issue==='待补账单'&&!R.pending(r)));
+ s.partial=true;R.addRows(s,'external',[a],role);R.suggest(s,role);
+ assert.equal(R.rows(s).find(r=>!r.external).issue,'待补账单');
+ assert.throws(()=>R.submit(s,role),/补齐待核账单/);
+ s.partial=false;assert.equal(R.rows(s).find(r=>!r.external).issue,'平台缺记录');
+});
+test('同一期间导入已有终审单不覆盖，换日期重复原流水不落单',()=>{
+ const d=R.seed(),s=R.get(d,'HFDZ20261017002'),rows=s.external;
+ s.state='已确认';
+ const before=R.copy(d);
+ assert.throws(()=>X.importPurchase(d,s,{name:'重导',text:X.csv(rows),warnings:[]},role),/已有对账记录/);
+ assert.deepEqual(d,before);
+ const scope={account:s.account,kind:s.kind,currency:s.currency,partner:s.partner,company:s.company,period:'2026-11',from:'2026-11-01',to:'2026-11-30'};
+ const out=X.importPurchase(d,scope,{name:'旧流水',warnings:[],text:X.csv([{...rows[0],period:scope.period,date:scope.from}])},role);
+ assert.match(out.result.warnings.join(''),/其他账期已有交易/);assert.deepEqual(d,before);
+});

@@ -151,7 +151,7 @@ function settlementImpact(db,c){
  const included=db.settlements.find(x=>x.state!=='已作废'&&x.lines.some(l=>l.changeIds?.includes(c.id)));
  const next=included||original;
  const label=!c.effective?'业务未生效':!Number(c.saleDelta)&&!Number(c.costDelta)?'无金额变化':
-   included?included.state:!original?'待核单':original.state==='已结算'?'待补充调整':'待刷新核单';
+   included?included.state:!original?'待核单':original.state==='已结算'?'待二次结算':'待刷新核单';
  return {original,next,label};
 }
 
@@ -288,10 +288,14 @@ function refreshSettlement(db,s,r){access(s,r,'ticket');must(['草稿','退回�
 function visibleLines(s){return s.state==='已结算'&&s.versions.length&&!s.revision?s.versions.at(-1).lines:s.lines;}
 function issues(db,s){const p=policies[s.policy];let es=scopeIssues(db,s);if(!p)es.push('审批流程待核对');if(!s.lines.length)es.push('结算范围为空');if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(s.period))es.push('请填写结算期间');if(s.parent){
   const original=db.settlements.find(x=>x.id===s.parent);
-  if(!original||original.state!=='已结算'||original.group!==s.group||original.customer!==s.customer||original.currency!==s.currency)es.push('请先核对原结算及归属');
+  if(!original||original.state!=='已结算'||original.group!==s.group||original.company!==s.company||original.customer!==s.customer||original.currency!==s.currency)es.push('请先核对原结算及归属');
+  const ids=s.lines.flatMap(l=>l.changeIds||[]);
+  const used=new Set(db.settlements.filter(x=>x.id!==s.id&&x.state!=='已作废').flatMap(x=>x.lines.flatMap(l=>l.changeIds||[])));
+  if(new Set(ids).size!==ids.length||ids.some(id=>used.has(id)))es.push('同一笔费用不能重复结算');
+  if(s.lines.some(l=>l.changeIds?.length!==1||!original?.versions.at(-1)?.lines.some(o=>o.orderId===l.orderId)))es.push('二次结算超出原结算范围');
   for(const l of s.lines){
    const c=db.changes.find(x=>x.id===l.changeIds?.[0]);
-   if(!c?.effective||c.orderId!==l.orderId||Number(c.saleDelta)!==Number(l.sale)||Number(c.costDelta)!==Number(l.cost))es.push('调整金额或原单与已生效退改不符，请回原退改核对');
+   if(!c?.effective||c.orderId!==l.orderId||Number(c.saleDelta)!==Number(l.sale)||Number(c.costDelta)!==Number(l.cost))es.push('二次结算金额或原单与已生效退改不符，请回原退改核对');
   }
  }
  const pairs=new Map();for(const l of s.lines){const o=order(db,l.orderId);if(o.company!==s.company||o.currency!==s.currency||o.customer!==s.customer)es.push('结算公司、客户或币种不一致');if(!number(l.sale)||!number(l.cost))es.push(o.id+'销售或成本未齐');if(s.kind!=='调整'&&(l.sale<0||l.cost<0))es.push('原结算金额不可为负');if(!s.parent&&(l.changeIds||[]).some(id=>db.changes.find(c=>c.id===id)?.type==='废票')){
@@ -301,7 +305,15 @@ function issues(db,s){const p=policies[s.policy];let es=scopeIssues(db,s);if(!p)
  if(s.kind!=='调整'&&!s.revision&&o.dailyCostInfo&&(number(o.dailyCostInfo.amount)?o.dailyCostInfo.signature:undefined)!==l.dailyCost?.signature)es.push(o.id+' 日报已更新，请退回原单重新核对采购成本');
  if(l.dailyCost&&!l.dailyReviewed)es.push(o.id+'日报成本差异或覆盖范围尚未核对');if(!l.basis?.trim())es.push(o.id+'缺结算依据，请核采购凭据');if(!l.confirmed&&!p?.estimated)es.push(o.id+'采购成本未确认');if(!l.confirmed&&p?.estimated&&!s.note.trim())es.push('暂估提交须填写原因');if(o.state!=='已取消'&&o.reductions?.some(r=>r.state==='待定损'))es.push(o.id+'减人损失待确认');if(o.state==='已取消'){if(o.cancellation?.state!=='已确认')es.push(o.id+'取消损失待确认');else if(o.cancellation.group!==(o.group||'')||!o.cancellation.basis||s.kind!=='调整'&&!s.revision&&(l.sale!==o.cancellation.sale||l.cost!==o.cancellation.cost))es.push(o.id+'取消金额、依据或原团号不一致');}else if(!o.tickets.length||o.tickets.some(t=>t.state!=='已出票')||o.charterVersion&&Number(o.bookedSeats)>o.people.length)es.push(o.id+'出票结果未齐');for(const t of o.state==='已取消'?[]:o.tickets){if(t.state!=='已出票')continue;if(!/^\d{13}$/.test(t.ticket))es.push(o.id+' 存在无效票号');const old=pairs.get(t.ticket);if(old&&old!==o.id+'|'+t.personId)es.push('票号重复对应不同订单或乘客');pairs.set(t.ticket,o.id+'|'+t.personId);}if(s.kind!=='调整'&&!s.revision&&db.changes.some(c=>c.orderId===o.id&&c.effective&&!(l.changeIds||[]).includes(c.id)))es.push(o.id+'有未纳入的生效退改，请刷新核单');if(db.changes.some(c=>c.orderId===o.id&&!c.effective&&dealing(c)))es.push(o.id+'仍有未生效退改');}
 const t=total(s.lines);if(p&&!p.unpaid&&(t.sale!==t.received||t.cost!==t.paid))es.push('本单要求应收实收、应付实付一致');return [...new Set(es)];}
-function saveSettlement(db,s,updates,r){access(s,r,'ticket');must(['草稿','退回补充'].includes(s.state),'已提交或已结算金额不能直接修改');if(s.revision){must(s.unlock?.state==='已批准','未取得解锁批准');for(let i=0;i<s.lines.length;i++){const old=s.lines[i],next=updates.lines[i];must(next?.orderId===old.orderId,'解锁不允许改变结算范围');must(next.received===old.received&&next.paid===old.paid,'解锁不允许修改实收实付');if(!s.unlock.scope.includes('cost'))must(next.confirmed===old.confirmed,'修改超出批准范围');for(const field of ['sale','cost'])if(!s.unlock.scope.includes(field))must(next[field]===old[field],'修改超出批准范围');}must(updates.policy===s.policy&&updates.period===s.period,'解锁不允许修改审批方案或期间');}const before=total(s.lines);s.lines=copy(updates.lines);s.policy=updates.policy;s.period=updates.period;s.note=updates.note||'';log(s,r,'保存核单：应收 '+before.sale+' → '+total(s.lines).sale+'；应付 '+before.cost+' → '+total(s.lines).cost);}
+// 旧会话中可能还有已获批、正在修订的历史草稿。保留原范围校验，不再新建修订。
+function saveSettlement(db,s,updates,r){access(s,r,'ticket');must(['草稿','退回补充'].includes(s.state),'已提交或已结算金额不能直接修改');if(s.revision){must(s.unlock?.state==='已批准','原结算已确认，请按二次结算处理');for(let i=0;i<s.lines.length;i++){const old=s.lines[i],next=updates.lines[i];must(next?.orderId===old.orderId,'历史修订不允许改变结算范围');must(next.received===old.received&&next.paid===old.paid,'历史修订不允许修改实收实付');if(!s.unlock.scope.includes('cost'))must(next.confirmed===old.confirmed,'修改超出批准范围');for(const field of ['sale','cost'])if(!s.unlock.scope.includes(field))must(next[field]===old[field],'修改超出批准范围');}must(updates.policy===s.policy&&updates.period===s.period,'历史修订不允许修改审批方案或期间');}
+ if(s.parent){
+  must(s.lines.length===updates.lines.length&&s.lines.every((l,i)=>{
+   const next=updates.lines[i];
+   return next.orderId===l.orderId&&next.changeIds?.length===1&&next.changeIds[0]===l.changeIds[0]&&next.sale===l.sale&&next.cost===l.cost;
+  }),'二次结算按已生效的费用增减核对，不能改写来源或金额');
+ }
+ const before=total(s.lines);s.lines=copy(updates.lines);s.policy=updates.policy;s.period=updates.period;s.note=updates.note||'';log(s,r,'保存核单：应收 '+before.sale+' → '+total(s.lines).sale+'；应付 '+before.cost+' → '+total(s.lines).cost);}
 function submitSettlement(db,s,r){access(s,r,'ticket');must(['草稿','退回补充'].includes(s.state),'当前状态不能提交');const es=issues(db,s);must(!es.length,es.join('；'));s.applicant=actor(r).id;s.state='审核中';s.review={nodes:[...policies[s.policy].nodes],at:0,applicant:s.applicant,kind:'settlement'};log(s,r,'提交结算，按审批流程办理');}
 // 审批锁定金额。只有票务确认送达的版本可供旅游侧接收，凭证推送仍由原核算流程处理。
 function dispatch(db,s,d,r='ticket'){
@@ -325,10 +337,49 @@ function dispatch(db,s,d,r='ticket'){
  log(s,r,(query?'查询回执 ':'结算并推送 ')+attempt+' · 第'+version.version+'版 · '+s.receiver+' · '+s.group+' · '+s.currency+' '+version.totals.sale+' · '+d.result+' '+(d.note||''));
  return s.delivery;
 }
-function requestUnlock(s,scope,reason,r){access(s,r,'ticket');must(s.state==='已结算','仅已结算单可以申请解锁');must(!s.closed&&!s.pushed,'已关账或已推凭证，须发起补充调整');must(!s.unlock||!['待审批','已批准'].includes(s.unlock.state),'已有解锁申请或授权，请先完成');must(scope.length&&scope.every(x=>['sale','cost'].includes(x)),'请选择销售或采购金额范围');must(reason.trim(),'请填写解锁原因');s.unlock={scope:[...new Set(scope)],reason,state:'待审批',applicant:actor(r).id};log(s,r,'申请解锁 '+scope.map(x=>x==='sale'?'销售金额':'采购成本').join('、')+'：'+reason);}
-function startRevision(s,r){access(s,r,'ticket');must(s.state==='已结算'&&s.unlock?.state==='已批准','仅已批准的解锁允许修订');must(!s.closed&&!s.pushed,'已关账或已推凭证，须补充调整');s.lines=copy(s.versions.at(-1).lines);s.revision=true;s.state='草稿';log(s,r,'开始授权范围内修订；原结算版本保留');}
-function createSupplement(db,s,changeIds,r){access(s,r,'ticket');must(s.state==='已结算','请从已结算单发起补充调整');must(!s.parent&&!s.revision,'请从原结算建立补充调整');must(new Set(changeIds).size===changeIds.length,'同一退改不可重复调整');must(changeIds.length,'请选择已生效、尚未结算的退改');const cc=changeIds.map(i=>db.changes.find(c=>c.id===i));must(cc.every(c=>c?.effective&&s.lines.some(l=>l.orderId===c.orderId)),'调整范围须来自本结算的已生效退改');const used=new Set(db.settlements.filter(x=>x.state!=='已作废').flatMap(x=>x.lines.flatMap(l=>l.changeIds||[])));must(cc.every(c=>!used.has(c.id)),'所选退改已纳入有效结算，不能重复调整');const lines=cc.map(c=>({orderId:c.orderId,sale:c.saleDelta,cost:c.costDelta,received:c.customer.ledgerManaged?Number(c.customer.settled||0):c.customer.state==='成功'?(c.customer.amount??c.saleDelta):0,paid:c.supplier.ledgerManaged?Number(c.supplier.settled||0):c.supplier.state==='成功'?(c.supplier.amount??c.costDelta):0,confirmed:true,basis:c.evidence,changeIds:[c.id]}));const n={...copy(s),delivery:null,sentVersion:0,sentAttempt:'',id:id('HFJT'),kind:'调整',parent:s.id,state:'草稿',lines,versions:[],history:[],closed:false,pushed:false,revision:false,review:null,unlock:null,note:'补充调整，不改原结算 '+s.id,policy:'normal',applicant:actor(r).id};db.settlements.unshift(n);log(n,r,'根据已生效退改建立补充调整 '+changeIds.join('、'));return n;}
-function adjustmentTotals(db,s){if(s.versions?.at(-1)?.adjustment)return copy(s.versions.at(-1).adjustment);must(s.parent,'本单不是补充调整');const p=db.settlements.find(x=>x.id===s.parent);must(p?.versions.length,'原结算尚未确认');const before=copy(p.versions.at(-1).totals);for(const a of db.settlements.filter(x=>x.parent===p.id&&x.id!==s.id&&x.state!=='已作废'&&x.versions.length))for(const k of ['sale','cost','received','paid'])before[k]=round(before[k]+a.versions.at(-1).totals[k]);before.profit=round(before.sale-before.cost);const delta=total(visibleLines(s));const after={};for(const k of ['sale','cost','received','paid'])after[k]=number(delta[k])?round(before[k]+delta[k]):null;after.profit=after.sale===null||after.cost===null?null:round(after.sale-after.cost);return {before,delta,after};}
+// 后续结算继续使用原结算号归集。已审版本只读，每笔生效增减只能计入一次。
+function secondSettlementScope(db,s){
+ const original=s.parent?db.settlements.find(x=>x.id===s.parent):s;
+ must(original&&original.state==='已结算'&&original.versions.length&&!original.revision,'请从已结算的原单办理二次结算');
+ const active=db.settlements.find(x=>x.parent===original.id&&!['已结算','已作废'].includes(x.state));
+ const orders=new Set(original.versions.at(-1).lines.map(l=>l.orderId));
+ const used=new Set(db.settlements.filter(x=>x.state!=='已作废').flatMap(x=>x.lines.flatMap(l=>l.changeIds||[])));
+ const changes=db.changes.filter(c=>orders.has(c.orderId)&&c.effective&&!used.has(c.id)&&(Number(c.saleDelta)||Number(c.costDelta)));
+ return {original,active,changes};
+}
+function startSecondSettlement(db,s,r='ticket'){
+ access(s,r,'ticket');
+ const {original,active,changes}=secondSettlementScope(db,s);
+ if(active){
+  access(active,r,'ticket');
+  must(['草稿','退回补充'].includes(active.state),'本次二次结算'+active.state+'，不能重复发起');
+  return active;
+ }
+ must(changes.length,'暂无二次结算差额，未生成新单');
+ return createSupplement(db,original,changes.map(c=>c.id),r);
+}
+function createSupplement(db,s,changeIds,r){
+ access(s,r,'ticket');
+ must(!s.parent,'请从原结算办理二次结算');
+ const {active,changes}=secondSettlementScope(db,s);
+ must(new Set(changeIds).size===changeIds.length,'同一退改不可重复结算');
+ must(changeIds.length,'暂无二次结算差额');
+ const cc=changeIds.map(i=>db.changes.find(c=>c.id===i));
+ must(cc.every(c=>c?.effective&&s.versions.at(-1).lines.some(l=>l.orderId===c.orderId)),'二次结算须来自本结算的已生效退改');
+ must(cc.every(c=>changes.includes(c)),'费用没有增减或已纳入有效结算，不能重复结算');
+ must(!active,'已有未办完的二次结算，不能重复建单');
+ const cash=(side,delta)=>side.ledgerManaged?Number(side.settled||0):side.state==='成功'?(side.amount??delta):0;
+ const lines=cc.map(c=>({orderId:c.orderId,sale:c.saleDelta,cost:c.costDelta,received:cash(c.customer,c.saleDelta),
+  paid:cash(c.supplier,c.costDelta),confirmed:true,basis:c.evidence,changeIds:[c.id]}));
+ // 沿用原有差额单类型，收付、凭证和团期接收可继续按原单和版本查找。
+ const n={...copy(s),delivery:null,sentVersion:0,sentAttempt:'',id:id('HFJT'),kind:'调整',parent:s.id,state:'草稿',
+  lines,versions:[],history:[],closed:false,pushed:false,revision:false,review:null,unlock:null,note:'',policy:'normal',
+  period:new Date().toLocaleDateString('sv-SE').slice(0,7),applicant:actor(r).id};
+ db.settlements.unshift(n);
+ log(n,r,'二次结算 · 原结算 '+s.id+' · '+changeIds.join('、'));
+ return n;
+}
+function adjustmentTotals(db,s){if(s.versions?.at(-1)?.adjustment)return copy(s.versions.at(-1).adjustment);must(s.parent,'本单不是二次结算');const p=db.settlements.find(x=>x.id===s.parent);must(p?.versions.length,'原结算尚未确认');const before=copy(p.versions.at(-1).totals);for(const a of db.settlements.filter(x=>x.parent===p.id&&x.id!==s.id&&x.state!=='已作废'&&x.versions.length))for(const k of ['sale','cost','received','paid'])before[k]=round(before[k]+a.versions.at(-1).totals[k]);before.profit=round(before.sale-before.cost);const delta=total(visibleLines(s));const after={};for(const k of ['sale','cost','received','paid'])after[k]=number(delta[k])?round(before[k]+delta[k]):null;after.profit=after.sale===null||after.cost===null?null:round(after.sale-after.cost);return {before,delta,after};}
 function createChange(db,o,r='ticket'){access(o,r,'ticket');ensureOrder(db,o);const c={id:id('HFTG'),orderId:o.id,company:o.company,customerName:o.customer,currency:o.currency,type:'退票',state:'草稿',applicant:actor(r).id,scope:[],reason:'',rule:'',evidence:'',bearer:'客户',saleDelta:'',costDelta:'',flight:'',date:'',from:o.legs[0]?.from||'',to:o.legs[0]?.to||'',newName:'',newDoc:'',newCabin:'商务舱',identity:null,originalIdentity:null,approved:false,effective:false,results:[],customer:{state:'未登记',ref:''},supplier:{state:'未登记',ref:''},history:[],review:null};return c;}
 function validateChange(db,c){const o=ticketOrder(db,c.orderId),es=[];
  if(c.repricing){
@@ -355,7 +406,7 @@ function validateChange(db,c){const o=ticketOrder(db,c.orderId),es=[];
 function saveChange(db,c,r,submit=false){access(c,r,'ticket');const old=db.changes.find(x=>x.id===c.id);must(!old||['草稿','已驳回','待航服确认'].includes(old.state),'已提交退改不能直接修改');if(old?.origin)must(c.orderId===old.orderId&&c.type===old.type&&c.scope.join()===old.scope.join(),'不能替换计调指定的原票');changeAmounts(c);if(orderFee(c))c.scope=[];if(c.type==='加员')delete c.addition;if(submit){const es=validateChange(db,c);must(!es.length,es.join('；'));c.saleDelta=Number(c.saleDelta);c.costDelta=Number(c.costDelta);const o=ticketOrder(db,c.orderId);if(c.type==='资料更正')c.originalIdentity=copy(currentPerson(db,o,o.people.find(p=>p.id===c.scope[0].split('|')[0])));if(c.type==='废票'){c.voidBasis=voidCheck(db,o,c);c.applicationDate=today();}
  if(c.origin)c.confirmedSupply={sale:Number(c.saleDelta),cost:Number(c.costDelta),by:actor(r).name};
  c.originals=c.scope.map(k=>{const t=o.tickets.find(t=>pair(t)===k);return {key:k,...currentTicket(db,o,t)};});c.results=orderFee(c)?[{key:'order',state:'未办理',oldTicket:'',newTicket:'',ref:''}]:c.originals.map(t=>({key:t.key,state:'未办理',oldTicket:t.ticket,newTicket:'',ref:''}));if(c.type==='加员')normalizeAddition(c);c.applicant=actor(r).id;c.state='审批中';c.review={nodes:['supervisor','finance'],at:0,kind:'change',applicant:c.applicant};c.customer={state:Number(c.saleDelta)===0?'不涉及':'未登记',ref:''};c.supplier={state:Number(c.costDelta)===0?'不涉及':'未登记',ref:''};}log(c,r,submit?(c.origin?'航服确认供票价，':'')+'提交退改审批；客户增减 '+c.saleDelta+'，采购增减 '+c.costDelta:'保存退改草稿');if(submit){c.history[0].basis=c.evidence+' / '+c.rule;c.history[0].changes=c.type==='资料更正'?identityDiff(c.originalIdentity,c.identity):c.type==='升舱'?c.originals.map(t=>({label:'航段 '+t.legId+' 舱位',before:t.changedCabin||t.cabin||'原票舱位',after:c.newCabin})):[];}if(old)db.changes.splice(db.changes.indexOf(old),1,c);else db.changes.unshift(c);return c;}
-function review(db,kind,id,decision,opinion,r){const a=actor(r),s=(kind==='change'?db.changes:db.settlements).find(s=>s.id===id);must(s,'申请不存在');access(s,r);const u=kind==='unlock'?s.unlock:null,v=u?{nodes:['finance'],at:0,applicant:u.applicant}:s.review;must(u?u.state==='待审批':s.state===(kind==='change'?'审批中':'审核中'),'申请不在待审批状态');must(v&&(r==='superadmin'||v.nodes[v.at]===a.kind),'当前岗位不是本审批节点');must(r==='superadmin'||a.id!==v.applicant,'申请人不能审批本人申请');must(['通过','退回'].includes(decision),'请选择审批结果');must(opinion.trim(),'请填写审批意见');if(kind==='settlement'&&decision==='通过'){const es=issues(db,s);must(!es.length,es.join('；'));}log(s,r,decision+'：'+opinion);if(u){u.state=decision==='通过'?'已批准':'已退回';return;}if(decision==='退回'){s.state=kind==='change'?'已驳回':'退回补充';s.review=null;return;}v.at++;if(v.at<v.nodes.length)return;s.review=null;if(kind==='change'){s.state='处理中';s.approved=true;}else{
+function review(db,kind,id,decision,opinion,r){must(['settlement','change'].includes(kind),'审批事项已停用');const a=actor(r),s=(kind==='change'?db.changes:db.settlements).find(s=>s.id===id);must(s,'申请不存在');access(s,r);const v=s.review;must(s.state===(kind==='change'?'审批中':'审核中'),'申请不在待审批状态');must(v&&(r==='superadmin'||v.nodes[v.at]===a.kind),'当前岗位不是本审批节点');must(r==='superadmin'||a.id!==v.applicant,'申请人不能审批本人申请');must(['通过','退回'].includes(decision),'请选择审批结果');must(opinion.trim(),'请填写审批意见');if(kind==='settlement'&&decision==='通过'){const es=issues(db,s);must(!es.length,es.join('；'));}log(s,r,decision+'：'+opinion);if(decision==='退回'){s.state=kind==='change'?'已驳回':'退回补充';s.review=null;return;}v.at++;if(v.at<v.nodes.length)return;s.review=null;if(kind==='change'){s.state='处理中';s.approved=true;}else{
  const prior=s.versions.at(-1),approved=total(s.lines);
  const {family,totals:before}=familyTotals(db,s);
  const sequence=family.reduce((n,item)=>n+item.versions.length,0)+1;
@@ -459,5 +510,5 @@ function ensureFeeDemos(db){
  db.feeDemoVersion=1;return db;
 }
 function seed(){const db={version:1,orders:[],settlements:[],changes:[]};for(let i=1;i<=5;i++){const o={id:'HF20261017S0'+i,company,tradeDate:'2026-10-14',productName:i<3?'欧洲团队供票':'散客机票',department:i<3?'欧洲产品部':'',customerType:i<3?'内部':i===3?'散客':'企业',customer:i<3?'北京凯撒国际旅行社':i===3?'张建国':'华远科技有限公司',currency:'CNY',group:i<3?'EU20261014001':'',type:i<3?'团队票':'BSP散票',supplier:'中国国际航空',sale:i<3?40500:i===3?8100:i===4?10000:3000,service:0,cost:i<3?40000:i===3?8000:i===4?9400:'',received:i<3?25000:i===3?8100:i===4?10000:0,paid:i<3?20000:i===3?8000:i===4?9400:0,priceBasis:'演示报价 HF-Q-'+i,costBasis:i===5?'':'航司确认单 CA-S-'+i,costConfirmed:i!==5,state:'已出票',people:[{id:'S'+i,name:i%2?'张建国':'李梅',docNo:'DEMO-'+i}],legs:[{id:'L1',flight:'CA931',date:'2026-10-14',from:'PEK',to:'FRA'}],tickets:[{personId:'S'+i,legId:'L1',ticket:'999800000000'+i,pnr:'DEM0'+i,airlineNo:'CA-S-'+i,state:'已出票'}]};db.orders.push(o);}const s=createSettlement(db,db.orders.slice(0,2).map(o=>o.id));s.id='HFJS20261017001';for(let i=2;i<4;i++){const s=createSettlement(db,[db.orders[i].id]);s.id='HFJS2026101700'+i;s.state='已结算';s.versions=[{version:1,lines:copy(s.lines),totals:total(s.lines),period:'2026-10',at:'2026-10-16 16:00',by:'李梅 · 结算财务',note:'演示已确认结算'}];s.closed=i===3;s.pushed=i===3;}const c=createChange(db,db.orders[2]);Object.assign(c,{id:'HFTG20261017001',scope:['S3|L1'],reason:'乘客取消出行',rule:'航司退票规则确认 RF-1017',evidence:'退票报价 RF-Q-01',saleDelta:-7600,costDelta:-7200,bearer:'客户'});saveChange(db,c,'ticket',true);review(db,'change',c.id,'通过','已核对原票和退票费用','supervisor');review(db,'change',c.id,'通过','分别确认客户及供应商退回金额','finance');return ensureChangeDemos(db);}
-return {syncEvidence,ticketOrder,dealing,activeTickets,changeSource,receiptRows,voidInfo,requestFromTour,refundFromVoid,familyTotals,settlementImpact,scopeOf,scopeIssues,dates,eligibleOrder,originals,beginSettlement,dispatch,settlementUnit,key,company,roles,policies,types,changeType,orderFee,changeAmounts,copy,round,id,number,access,order,pair,addedPassenger,additionRecords,ensureOrder,currentTicket,currentPerson,identityFields,identityDiff,effect,lineFrom,total,visibleLines,refreshSettlement,settlementDraft,createSettlement,saveSettlement,issues,submitSettlement,requestUnlock,startRevision,createSupplement,adjustmentTotals,createChange,validateChange,saveChange,review,cancel,recordBusiness,recordFunds,load,save,seed,ensureChangeDemos};
+return {syncEvidence,ticketOrder,dealing,activeTickets,changeSource,receiptRows,voidInfo,requestFromTour,refundFromVoid,familyTotals,settlementImpact,scopeOf,scopeIssues,dates,eligibleOrder,originals,beginSettlement,dispatch,settlementUnit,key,company,roles,policies,types,changeType,orderFee,changeAmounts,copy,round,id,number,access,order,pair,addedPassenger,additionRecords,ensureOrder,currentTicket,currentPerson,identityFields,identityDiff,effect,lineFrom,total,visibleLines,refreshSettlement,settlementDraft,createSettlement,saveSettlement,issues,submitSettlement,secondSettlementScope,startSecondSettlement,createSupplement,adjustmentTotals,createChange,validateChange,saveChange,review,cancel,recordBusiness,recordFunds,load,save,seed,ensureChangeDemos};
 });

@@ -60,7 +60,7 @@ async function run(browser){
   await p.locator('[data-ao=tab][data-id="名单出票"][aria-selected=true]').waitFor();
   assert.match(await text(),/名单出票/);
   await source();await workTab('名单截止');const roster=await p.locator('#air-work [data-work-id]').first().getAttribute('data-work-id');
-  await workItem(roster);assert.ok((await text()).includes(roster));assert.match(await text(),/交名单截止.*确认名单/);
+  await workItem(roster);await p.waitForSelector('.at-card');assert.ok((await text()).includes(roster));assert.match(await text(),/交名单截止.*确认名单/);
   await source();await workTab('待定损');await workItem('AIR-BLK-20260618-001');assert.match(await text(),/采购变更与供应商退位/);
   await source();await workTab('逾期');await workItem('HF20261017F03');assert.match(await text('#af-due-results'),/HF20261017F03/);
   await source();await workTab('已出未提');await fill('keyword',group);await click('#air-work button[type=submit]');
@@ -68,7 +68,7 @@ async function run(browser){
   await workItem('HF20261017S01');await click('[data-ab=settlement]');await click('[data-ab=submit-settlement]');await source();
   assert.equal(await p.inputValue('#air-work [name=keyword]'),group);assert.match(await text('#air-work'),/当前范围暂无待办/);
   await p.evaluate(()=>{const B=AirBusiness,b=B.load();B.review(b,'settlement','HFJS20261017001','退回','补依据','superadmin');B.save(b);});
-  await click('[data-reset=clear]');await workTab('退回');await workItem('HFJS20261017001');assert.match(await text(),/退回补充/);
+  await click('[data-reset=clear]');await workTab('退回');await workItem('HFJS20261017001');await p.waitForSelector('#ab-drawer.show');assert.match(await text(),/退回补充/);
   await click('[data-ab=submit-settlement]');await source();assert.doesNotMatch(await text('#air-work tbody'),/HFJS20261017001/);
   console.log('PASS 工作台按原号打开名单、定损、押金、票号、逾期、已付未提，双订单提交退出及退回重提交，保留筛选');
   await go('tour/air-order-detail.html?id=HF12-T30');
@@ -132,9 +132,9 @@ async function run(browser){
   const air=await links('.nav-parent');
   await go('finance/air-funds.html');
   const finance=await links('.nav-parent:has(> [data-title="航服财务"])');
-  assert.equal(air.length,8);assert.equal(finance.length,5);
+  assert.equal(air.length,9);assert.equal(finance.length,5);
   for(const [title,url] of [...air,...finance]){
-   await go(url);await nav(title,title==='业务结算'?'航服结算':title);
+   await go(url);await nav(title);
    assert.ok(await p.locator('tbody tr:visible').count(),title);await noOverflow();
   }
   await go('finance/air-funds.html?tab=付款办理&role=sales');
@@ -143,12 +143,14 @@ async function run(browser){
   await p.reload();assert.equal(await p.inputValue('#af-search'),'HF10-AP02');assert.equal(await p.locator('.af-due-table tbody tr').count(),1);
   await go('finance/air-funds.html?tab=收款认领');await nav('收款与退款');assert.match(await text('.tab-item.active'),/到账认款/);
   await go('finance/air-funds.html?receipt=HFSK20261017001');await nav('收款与退款');assert.match(await text('#af-drawer'),/HFSK20261017001/);
-  await go('finance/air-reconciliation.html');await button('银行流水');await nav('银行对账');
+  await go('finance/air-reconciliation.html');assert.equal(await p.locator('[data-ar=tab][data-id="银行流水"]').count(),0);
+  await go('finance/air-reconciliation.html?kind=银行流水');await nav('银行对账');
+  assert.equal(await p.locator('[data-ar=tab]').count(),0);
   await p.fill('#ar-search','HFDZ20261017003');await click('[data-ar=search]');await click('[data-ar=detail]');
   await p.reload();await click('[data-ar=back]');assert.equal(await p.inputValue('#ar-search'),'HFDZ20261017003');
-  await button('平台订单');await nav('采购对账');assert.equal(await p.inputValue('#ar-search'),'');
+  await go('finance/air-reconciliation.html');await button('航司平台');await nav('采购对账');assert.equal(await p.inputValue('#ar-search'),'');
   await go('finance/air-reconciliation.html?id=HFDZ20261017003');await nav('银行对账');await click('[data-ar=back]');await shot('06-bank');
-  console.log('PASS 航服 8 项和财务 5 项，原收付款、银行与采购对账视图、旧地址、详情返回及检索条件');
+  console.log('PASS 航服 9 项和财务 5 项，原收付款、银行与采购对账视图、旧地址、详情返回及检索条件');
   await go('tour/schedule-orders.html');
   for(const name of ['参团游','邮轮','专列','自由行','单项服务']){
    await p.selectOption('#productType',name);await click('#searchOrders');

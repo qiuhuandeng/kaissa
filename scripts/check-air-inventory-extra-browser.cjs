@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const out=process.env.AIR_EVIDENCE||fs.mkdtempSync(path.join(require('node:os').tmpdir(),'air-inventory-'));
 fs.mkdirSync(out,{recursive:true});
 (async()=>{const b=await chromium.launch({channel:'chrome',headless:true,args:['--allow-file-access-from-files']}),ctx=await b.newContext({viewport:{width:1440,height:1000}}),p=await ctx.newPage(),checks=[],errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(9000);await p.route(/^https?:\/\//,r=>process.argv[2]&&r.request().url().startsWith(process.argv[2])?r.continue():r.abort());
+ await p.clock.setFixedTime(new Date('2026-10-19T12:00:00+08:00'));
  const url=new URL('merchant/tour/resource-procurement-inventory.html',process.argv[2]||pathToFileURL(process.cwd()+path.sep)).href;
  const go=async k=>{await p.goto(url+'?kind='+k);await p.waitForTimeout(350);};const act=(a,id)=>p.locator('[data-air="'+a+'"]'+(id!==undefined?'[data-id="'+id+'"]':'')).first().click();const fill=(k,v)=>p.locator('[data-field="'+k+'"]').fill(String(v)),sel=(k,v)=>p.locator('[data-field="'+k+'"]').selectOption(v);const pass=n=>{checks.push(n);console.log('PASS '+n);};const shot=n=>p.screenshot({path:path.join(out,n+'.png'),fullPage:true});const close=async()=>{await act('close');if(await p.locator('#air-confirm-overlay').isVisible())await act('confirm-yes');};
  try{
