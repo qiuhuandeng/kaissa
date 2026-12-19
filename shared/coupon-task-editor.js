@@ -146,6 +146,7 @@ if(isEditor)U.app.classList.add('cx-task-editor');
 if(U.page==='coupon-issue'){
  const started=Date.now(),base=Date.parse(M.businessNow()+':00+08:00');
  const tick=()=>{if(document.getElementById('cxLayer')||U.dirty)return;const at=new Date(base+Date.now()-started+8*3600000).toISOString().slice(0,16);const fresh=M.load();if(fresh.couponTasks.some(t=>t.workflowVersion===2&&t.status==='待发放'&&M.minute(t.time)<=at)){U.state=fresh;U.commit(s=>M.runDueCouponTasks(s,at),'到期任务已处理',false);}};
- setTimeout(tick,800);setInterval(tick,15000);
+ const firstTick=setTimeout(tick,800),taskTimer=setInterval(tick,15000);
+ window.caesarPageSignal?.addEventListener('abort',()=>{clearTimeout(firstTick);clearInterval(taskTimer);},{once:true});
 }
 })(window);

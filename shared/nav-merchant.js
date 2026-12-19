@@ -26,6 +26,13 @@
   function merchantDestination(url) {
     // 老的外采入口和内部供票地址归回各自的菜单，保留单号、账期和明细筛选。
     const params = url.searchParams;
+    if (url.pathname.endsWith("/tour/fulfillment-payment-apply.html")) {
+      const target = new URL("fulfillment-cost.html", url);
+      target.search = url.search;
+      target.searchParams.delete("tab");
+      target.searchParams.set("view", "payment");
+      return target;
+    }
     if (url.pathname.endsWith("/tour/supplier-reconciliation.html") && params.get("air") === "1") {
       const target = new URL("../finance/air-reconciliation.html", url);
       target.search = url.search;
@@ -813,10 +820,10 @@
     "tour/resource-procurement-inventory.html?kind=cruise": { href: "cruise/inventory.html", title: "舱位库存", tabHref: "tour/resource-procurement-inventory.html?kind=cruise" },
     "member/member-detail.html": { href: "member/store-customers.html", title: "会员详情", preserveQuery: true },
     "marketing/issue-create.html": { href: "marketing/coupon-issue.html", title: "发券任务", preserveQuery: true },
-    "marketing/activity-edit.html": { href: "marketing/activities.html", title: new URLSearchParams(location.search).has("id") ? "编辑活动" : "新建活动", preserveQuery: true },
+    "marketing/activity-edit.html": { href: "marketing/activities.html", get title() { return currentRouteUrl.searchParams.has("id") ? "编辑活动" : "新建活动"; }, preserveQuery: true },
     "marketing/activity-detail.html": { href: "marketing/activities.html", title: "活动详情", preserveQuery: true },
     "marketing/activity-whitelist.html": { href: "marketing/activities.html", title: "活动团期白名单", preserveQuery: true },
-    "marketing/coupon-tiers.html": { href: "marketing/coupon-templates.html", title: couponPageTitle(location.search), preserveQuery: true },
+    "marketing/coupon-tiers.html": { href: "marketing/coupon-templates.html", get title() { return couponPageTitle(currentRouteUrl.search); }, preserveQuery: true },
     "data/report-scenarios.html": { href: "data/report-management.html", title: "报表业务场景验收" },
     "data/performance-reports-legacy.html": { href: "data/performance-reports.html", title: "历史经营分析（已归档）" },
     "data/finance-dashboard-v2.html": { href: "data/performance-reports.html", title: "历史方案二（已归档）" },
@@ -863,7 +870,7 @@
     "tour/schedules-detail.html": { href: "tour/schedules.html", title: "团期详情" },
     "tour/schedules-detail.html?mice=1": { href: "tour/schedules.html?mice=1", title: "项目团详情" },
     "tour/air-customers.html": { href: "finance/air-funds.html", title: "客户条款" },
-    "tour/air-order-edit.html": { href: "tour/air-orders.html", title: new URLSearchParams(location.search).has("id") ? "编辑机票订单" : ({bsp:"新增散客票",team:"新增团队票",charter:"新增包机票"}[new URLSearchParams(location.search).get("type")] || "选择机票订单类型") },
+    "tour/air-order-edit.html": { href: "tour/air-orders.html", get title() { return currentRouteUrl.searchParams.has("id") ? "编辑机票订单" : ({bsp:"新增散客票",team:"新增团队票",charter:"新增包机票"}[currentRouteUrl.searchParams.get("type")] || "选择机票订单类型"); } },
     "tour/air-order-detail.html": { href: "tour/air-orders.html", title: "机票订单详情" },
     "tour/air-charter-detail.html": { href: "tour/air-charters.html", title: "包机项目详情" },
     "tour/visa-processing.html": { href: "tour/visa-processing.html", title: "签证办理" },
@@ -1230,7 +1237,7 @@
       control.addEventListener("click", () => {
         currentPrimaryIndex = index;
         const state = currentActiveState();
-        renderPrimary(state.active);
+        updatePrimaryActive(state.active);
         renderSecondary(state.activeHref);
 
         const layout = document.querySelector(".layout");
@@ -1469,13 +1476,13 @@
   }
   const tabTarget = tab => savedAirView(tab.href)?.href || tab.href;
   const airScrollAreas = ".main-content,.content,.modal-overlay.show .modal-body,.air-overlay.show .air-drawer-body,.at-tbl,.table-wrap,.ao-track,.air-table-scroll";
-  window.addEventListener("pagehide", () => {
+  function saveAirView(source) {
     if (!activeAirTab) return;
     const {key, file, title} = activeAirTab;
     const tabs = readTabs("caesar-merchant-tabs");
     const index = tabs.findIndex(t => t.href === key);
-    if (index < 0 || fileFromUrl(new URL(location.href)) !== file) return;
-    const url = new URL(location.href);
+    if (index < 0 || fileFromUrl(source) !== file) return;
+    const url = new URL(source);
     window.dispatchEvent(new CustomEvent("caesar-air-save-view", {detail:url}));
     const current = airTab(file, url, title);
     if (!current) return;
@@ -1492,8 +1499,9 @@
     if (sessionStorage.getItem("caesar-last-page") === key) sessionStorage.setItem("caesar-last-page",current.href);
     tabs[index] = current;
     saveTabs("caesar-merchant-tabs", tabs.filter((t,i) => i === index || t.href !== current.href));
-  });
-  window.addEventListener("load", () => {
+  }
+  window.addEventListener("pagehide", () => saveAirView(new URL(location.href)));
+  function restoreAirView() {
     if (!activeAirTab) return;
     const state = savedAirView(activeAirTab.key);
     if (!state || resolvedAppHref(state.href) !== currentRouteUrl.href) return;
@@ -1503,7 +1511,8 @@
         if (state.scroll[i]) el.scrollTo(...state.scroll[i]);
       });
     });
-  });
+  }
+  window.addEventListener("load", restoreAirView);
 
   function createPageTabs(active, file) {
     const storageKey = "caesar-merchant-tabs";
@@ -1560,15 +1569,19 @@
         event.stopPropagation();
         const nextTabs = readTabs(storageKey).filter((itemTab) => itemTab.href !== tab.href);
         const parent = sessionStorage.getItem("caesar-air-parent:" + tab.href);
-        sessionStorage.removeItem("caesar-air-parent:" + tab.href);
-        sessionStorage.removeItem(airTabStorage + tab.href);
-        saveTabs(storageKey, nextTabs);
+        const removeTab = () => {
+          sessionStorage.removeItem("caesar-air-parent:" + tab.href);
+          sessionStorage.removeItem(airTabStorage + tab.href);
+          saveTabs(storageKey, readTabs(storageKey).filter(saved => saved.href !== tab.href));
+        };
         const visibleTabs = nextTabs.filter((nextTab) => !isHiddenMenuRoute(nextTab.href));
         if (tab.href === currentHref && visibleTabs.length > 0) {
           const target = visibleTabs.find(t => t.href === parent) || visibleTabs[visibleTabs.length - 1];
-          navigateTo(tabTarget(target));
+          if (location.protocol === "file:") removeTab();
+          navigateTo(tabTarget(target), removeTab);
           return;
         }
+        removeTab();
         item.remove();
       });
 
@@ -1577,8 +1590,9 @@
     });
 
     if (air) requestAnimationFrame(() => {
-      const selected = tabsBar.querySelector(".page-tab.active");
-      if (selected) tabsBar.scrollLeft = Math.max(0, selected.offsetLeft + selected.offsetWidth - tabsBar.clientWidth + 16);
+      const bar = document.querySelector(".page-tabs");
+      const selected = bar?.querySelector(".page-tab.active");
+      if (selected) bar.scrollLeft = Math.max(0, selected.offsetLeft + selected.offsetWidth - bar.clientWidth + 16);
     });
     return tabsBar;
   }
@@ -1616,90 +1630,148 @@
     replacePageTabs(active, file);
   }
 
-  function collectPageNodes(doc, pageUrl) {
-    const nodes = [];
-    const scripts = [];
-    const sourceRoot = doc.querySelector(".content") || doc.body;
-
-    Array.from(sourceRoot.childNodes).forEach((node) => {
-      if (node.nodeType === Node.ELEMENT_NODE && node.tagName === "SCRIPT") {
-        const src = node.getAttribute("src") || "";
-        if (!src.includes("nav-merchant.js")) {
-          const script = document.importNode(node, true);
-          if (src && pageUrl) script.setAttribute("src", new URL(src, pageUrl).href);
-          scripts.push(script);
+  // 业务页大多用立即执行脚本，在 document 或 window 上注册委托事件。
+  // 只在页面脚本初始化期间收集这些事件，不改原型，不重放整个窗口的 load。
+  function startPageScope(initial) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    window.caesarPageSignal = signal;
+    const ready = [], leave = [], guards = [];
+    const restore = [];
+    for (const target of [window, document, document.body]) {
+      const add = target.addEventListener;
+      const own = Object.hasOwn(target, "addEventListener");
+      target.addEventListener = function (type, handler, options) {
+        const script = document.currentScript;
+        // 站内消息与采购附件属于常驻顶栏。异步加载的消息控件不随首个业务页销毁。
+        if (!handler || script === bootScript || script?.matches("[data-caesar-action-menus], [data-caesar-shell]") ||
+            script?.src.split("?")[0].endsWith("/cruise-purchase-model.js") ||
+            (!script && window.event?.type !== "DOMContentLoaded" && !runningReady)) {
+          return add.call(this, type, handler, options);
         }
-        return;
-      }
-      nodes.push(document.importNode(node, true));
-    });
-
-    return { nodes, scripts };
-  }
-
-  function loadDocumentWithIframe(url) {
-    return new Promise((resolve, reject) => {
-      const iframe = document.createElement("iframe");
-      iframe.hidden = true;
-      iframe.sandbox = "allow-same-origin";
-      iframe.setAttribute("aria-hidden", "true");
-      iframe.style.position = "fixed";
-      iframe.style.width = "0";
-      iframe.style.height = "0";
-      iframe.style.border = "0";
-
-      const cleanup = () => {
-        setTimeout(() => iframe.remove(), 0);
+        const opts = typeof options === "boolean" ? {capture: options} : {...options};
+        const call = (event = new Event(type)) => {
+          if (opts.signal?.aborted) return;
+          if (typeof handler === "function") handler.call(target, event);
+          else handler.handleEvent(event);
+        };
+        if (target === window && type === "beforeunload") guards.push(call);
+        if (target === window && type === "pagehide") leave.push(call);
+        if (!initial && ((type === "DOMContentLoaded" && target === document) ||
+            (target === window && (type === "load" || type === "pageshow")))) {
+          ready.push(call);
+          if (type !== "pageshow" || opts.once) return;
+        }
+        if (opts.signal) signal.addEventListener("abort", () => target.removeEventListener(type, handler, opts));
+        else opts.signal = signal;
+        return add.call(this, type, handler, opts);
       };
-
-      iframe.addEventListener("load", () => {
-        try {
-          const doc = iframe.contentDocument;
-          if (!doc || !doc.body) throw new Error("无法读取目标页面内容");
-          const html = doc.documentElement ? doc.documentElement.outerHTML : "";
-          resolve(new DOMParser().parseFromString(html, "text/html"));
-        } catch (error) {
-          reject(error);
-        } finally {
-          cleanup();
-        }
-      }, { once: true });
-
-      iframe.addEventListener("error", () => {
-        cleanup();
-        reject(new Error("目标页面加载失败"));
-      }, { once: true });
-
-      document.body.appendChild(iframe);
-      iframe.src = url.href;
-    });
-  }
-
-  async function loadRouteDocument(url) {
-    if (url.protocol === "file:") {
-      return loadDocumentWithIframe(url);
+      restore.push(() => {
+        if (own) target.addEventListener = add;
+        else delete target.addEventListener;
+      });
     }
-
-    const response = await fetch(url.href, {
-      headers: { "X-Requested-With": "caesar-pjax" },
-    });
-
-    if (!response.ok) throw new Error("页面加载失败");
-
-    const html = await response.text();
-    return new DOMParser().parseFromString(html, "text/html");
+    let runningReady = false;
+    function finish() {
+      try {
+        runningReady = true;
+        for (const fn of ready.splice(0)) fn();
+      } finally {
+        runningReady = false;
+        for (const fn of restore.splice(0)) fn();
+      }
+    }
+    return {
+      finish,
+      canLeave() {
+        const event = new Event("beforeunload", {cancelable:true});
+        for (const guard of guards) guard(event);
+        return !event.defaultPrevented || window.confirm("当前内容未保存，确认离开吗？");
+      },
+      dispose() {
+        finish();
+        try {
+          for (const fn of leave) fn();
+        } finally {
+          controller.abort();
+        }
+      }
+    };
   }
 
-  function runPageScripts(scripts) {
-    scripts.forEach((oldScript) => {
-      const script = document.createElement("script");
-      Array.from(oldScript.attributes).forEach((attr) => script.setAttribute(attr.name, attr.value));
-      // Keep ordered external dependencies when a page is opened through the menu.
-      if (script.src && !oldScript.hasAttribute("async")) script.async = false;
-      script.textContent = oldScript.textContent;
-      document.body.appendChild(script);
+  const sharedStylePath = new URL("style.css", bootScript.src).pathname;
+  const styleSelector = 'style,link[rel="stylesheet"]';
+  function pageStyles(doc, url) {
+    return Array.from(doc.querySelectorAll(styleSelector)).filter(node =>
+      !node.href || new URL(node.getAttribute("href"), url).pathname !== sharedStylePath);
+  }
+
+  // 先并行准备目标依赖，原页面在网络等待期间保持可见。仅在切换时启用目标样式。
+  async function prepareRoute(url, signal, pending) {
+    const response = await fetch(url.href, {signal, headers: {"X-Requested-With": "caesar-pjax"}});
+    if (!response.ok) throw new Error("页面加载失败 " + response.status);
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (!doc.querySelector('script[src*="nav-merchant.js"]')) return null;
+    const scripts = Array.from(doc.querySelectorAll("script")).filter(node =>
+      !node.src?.includes("nav-merchant.js") && (!node.type || /javascript|module/.test(node.type)));
+    doc.querySelectorAll('script[src*="nav-merchant.js"]').forEach(node => node.remove());
+    const wait = [];
+    function stage(node) {
+      pending.push(node);
+      wait.push(new Promise((resolve, reject) => {
+        node.onload = resolve;
+        node.onerror = () => reject(new Error("资源加载失败 " + node.href));
+      }));
+      document.head.append(node);
+    }
+    for (const script of scripts) {
       script.remove();
+      if (!script.hasAttribute("src")) continue;
+      script.src = new URL(script.getAttribute("src"), url).href;
+      const hint = document.createElement("link");
+      hint.rel = "preload";
+      hint.as = "script";
+      hint.href = script.src;
+      stage(hint);
+    }
+    const styles = pageStyles(doc, url).map(node => {
+      node.remove();
+      const style = document.importNode(node, true);
+      if (node.hasAttribute("href")) {
+        style.href = new URL(node.getAttribute("href"), url).href;
+        style.media = "not all";
+        stage(style);
+      }
+      return { style, media: node.media };
     });
+    if (wait.length) {
+      const cancelled = new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+      await Promise.race([Promise.all(wait), cancelled]);
+    }
+    return {doc, scripts, styles};
+  }
+
+  async function runPageScripts(scripts, content) {
+    let batch = [];
+    for (const source of scripts) {
+      const script = document.createElement("script");
+      for (const attr of source.attributes) script.setAttribute(attr.name, attr.value);
+      script.textContent = source.textContent;
+      if (script.src || script.type === "module") {
+        batch.push(new Promise((resolve, reject) => {
+          script.onload = resolve;
+          script.onerror = () => reject(new Error("脚本加载失败 " + script.src));
+          script.async = false;
+          content.append(script);
+        }));
+      } else {
+        // 外部经典脚本由浏览器依次执行。内联脚本必须等到前面的依赖全部就绪。
+        if (batch.length) await Promise.all(batch);
+        batch = [];
+        content.append(script);
+      }
+    }
+    await Promise.all(batch);
   }
 
   function hasActive(item, activeFile) {
@@ -1808,6 +1880,7 @@
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = new URL(file, bootScript.src).href;
+      script.dataset.caesarShell = "true";
       script.onload = resolve;
       script.onerror = reject;
       document.head.appendChild(script);
@@ -2146,11 +2219,8 @@
     applyDemoMenuVisibility();
     installCaesarUI();
     const file = currentFile();
-    const routeAllowed = isDemoFileAllowed(file);
     const active = resolveActive(file);
     const activeHref = activeHrefFrom(active, file);
-
-    const oldNodes = Array.from(document.body.childNodes).filter((node) => node !== bootScript);
 
     const layout = document.createElement("div");
     layout.className = "layout";
@@ -2226,13 +2296,6 @@
 
     const content = document.createElement("section");
     content.className = "content";
-    if (routeAllowed) {
-      oldNodes.forEach((node) => content.appendChild(node));
-    } else {
-      oldNodes.forEach((node) => node.remove());
-      content.appendChild(createDemoUnavailablePanel(new URL(window.location.href)));
-    }
-
     main.append(topbar, createPageTabs(active, file), content);
     layout.append(sidebar, main);
     document.body.appendChild(layout);
@@ -2242,11 +2305,26 @@
       hidePrimaryTooltip();
     });
 
-    initListSurfaces(content);
-    initFilterTabs(content);
-    initActionMenus(content);
+    // 先建立常驻框架，正文由浏览器按原顺序解析，完成后一次移入右侧。
     initLayerSemantics(content);
     initPjaxNavigation();
+    syncRouteTools();
+    document.body.classList.add("merchant-starting");
+    const finish = () => {
+      const nodes = Array.from(document.body.childNodes).filter(node =>
+        node !== bootScript && node !== layout && node !== primaryTooltip);
+      content.append(...nodes);
+      if (!isDemoFileAllowed(file)) showDemoUnavailablePage(content, currentRouteUrl);
+      document.body.classList.remove("merchant-starting");
+      window.caesarRefreshListSurfaces();
+      requestAnimationFrame(window.caesarRefreshListSurfaces);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", finish, {once:true});
+    else finish();
+  }
+
+  function syncRouteTools() {
+    document.getElementById("air-work-return")?.remove();
     if (fileFromUrl(new URL(location.href)) === "finance/finance-nc.html?business=airclose") {
       document.title = "凭证核对 - 凯撒旅游";
     }
@@ -2259,13 +2337,12 @@
       const params = new URLSearchParams(sessionStorage.getItem("air-work-return") || "");
       params.set("business","air");
       back.href = resolvedAppHref("dashboard.html") + "?" + params;
-      left.appendChild(back);
+      document.querySelector(".topbar-left").appendChild(back);
     }
-    requestAnimationFrame(() => window.caesarRefreshListSurfaces && window.caesarRefreshListSurfaces());
   }
 
   function isPjaxLink(link) {
-    if (!link || link.target === "_blank" || link.hasAttribute("download")) return false;
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return false;
 
     const url = new URL(link.getAttribute("href"), currentRouteUrl || window.location.href);
     const isSameAppOrigin = window.location.protocol === "file:"
@@ -2273,13 +2350,13 @@
       : url.origin === window.location.origin;
     if (!isSameAppOrigin) return false;
     if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return false;
-    if (!url.pathname.endsWith(".html")) return false;
-    return true;
+    return isMerchantPage(url) || (url.protocol === "file:" && url.pathname.endsWith(".html"));
   }
 
   function resolveNavigationTarget(href) {
     const baseUrl = currentRouteUrl || new URL(window.location.href);
     if (!href) return new URL(window.location.href);
+    if (href instanceof URL) return href;
     if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("/")) {
       return new URL(href, baseUrl);
     }
@@ -2289,122 +2366,158 @@
     return new URL(href, merchantBaseUrl);
   }
 
-  function navigateTo(href) {
-    const target = resolveNavigationTarget(href);
-    const source = currentRouteUrl || new URL(window.location.href);
-    if ([target, source].some(url => fileFromUrl(url).startsWith("mice/"))) {
-      window.location.href = target.href;
-      return;
-    }
-    const contractRoutes = ["sales/contracts.html", "sales/contract-prepare.html"];
-    // These pages need a fresh source context and their ordered external dependencies.
-    const projectRoutes = ["tour/air-customers.html", "finance/air-bills.html", "tour/air-teams.html", "finance/air-reconciliation.html?kind=银行流水", "finance/air-reconciliation.html?kind=内部供票", "finance/air-funds.html?tab=付款办理", "tour/fulfillment-cost.html", "system/air-settings.html", "finance/finance-nc.html", "tour/air-charters.html", "tour/air-charter-detail.html", "finance/air-reconciliation.html", "finance/air-funds.html", "tour/air-changes.html", "finance/air-settlement.html", "approval/approvals.html", "tour/air-orders.html", "tour/air-order-edit.html", "tour/air-order-detail.html", "tour/air-import.html", "tour/product-custom-list.html", "tour/product-custom-detail.html", "tour/schedules.html?mice=1", "tour/schedules-detail.html?mice=1", "finance/finance-invoice.html"];
-    const currentProjectRoute = currentRouteUrl || new URL(window.location.href);
-    const centerFiles = ["finance/finance-refund-execute.html","sales/orders-detail.html","sales/orders-after-sales.html","sales/booking.html","product/product-pricing.html","product/product-self-edit.html","product/product-cruise-edit.html","product/product-train-edit.html","product/product-study-edit.html","customer/enterprise-list.html","customer/enterprise-detail.html","channel/pricing.html","member/store-customers.html","marketing/issue-create.html", "member/registered-users.html", "member/members.html", "member/member-detail.html", "member/level-rules.html", "member/level-tasks.html", "member/level-changes.html", "member/level-approvals.html", "member/point-rules.html", "member/behavior-tasks.html", "member/point-ledger.html", "member/point-dispatch.html", "member/shop-orders.html", "member/own-benefits.html", "member/partner-benefits.html", "member/charters.html", "marketing/activities.html", "marketing/activity-edit.html", "marketing/activity-detail.html", "marketing/activity-approvals.html", "marketing/activity-whitelist.html", "marketing/coupon-templates.html", "marketing/coupon-tiers.html", "marketing/coupon-rules.html", "marketing/coupon-issue.html", "marketing/coupon-ledger.html", "marketing/incentive-groups.html", "marketing/incentive-rules.html", "marketing/incentive-triggers.html", "marketing/incentive-payouts.html"];
-    if(centerFiles.includes(fileFromUrl(target)) || centerFiles.includes(fileFromUrl(currentProjectRoute)) || fileFromUrl(target).startsWith("cruise/") || fileFromUrl(currentProjectRoute).startsWith("cruise/")){window.location.href=target.href;return;}
-
-    if (target.searchParams.get("business") === "air" || currentProjectRoute.searchParams.get("business") === "air" || target.searchParams.get("mice") === "1" || currentProjectRoute.searchParams.get("mice") === "1"
-      || projectRoutes.includes(fileFromUrl(target)) || projectRoutes.includes(fileFromUrl(currentProjectRoute))) {
-      window.location.href = target.href;
-      return;
-    }
-    if (contractRoutes.includes(fileFromUrl(target)) || contractRoutes.includes(fileFromUrl(currentRouteUrl || new URL(window.location.href)))) {
-      window.location.href = target.href;
-      return;
-    }
-    if (target.protocol === "file:") {
-      window.location.href = target.href;
-      return;
-    }
-    loadPage(target, { push: true });
+  function isMerchantPage(url) {
+    return /^https?:$/.test(url.protocol) && url.origin === merchantBaseUrl.origin &&
+      url.pathname.startsWith(merchantBaseUrl.pathname) && url.pathname.endsWith(".html") &&
+      !/\/(login|select-workspace|workspace)\.html$/.test(url.pathname);
   }
 
-    // 资金和对账的两个菜单各用同一页面，切换时按新地址同步菜单和页签。
-    window.caesarSyncAirRoute = () => {
-      const next = new URL(location.href);
-      if (!/\/finance\/air-(funds|reconciliation)\.html$/.test(next.pathname)) return;
-      currentRouteUrl = next;
-      if (document.querySelector(".topbar-left")) syncNavActive(fileFromUrl(next));
-    };
-    window.caesarNavigateTo = navigateTo;
-    window.caesarLoadPage = loadPage;
-    window.caesarRefreshListSurfaces = () => {
-      const currentContent = document.querySelector(".content");
-      if (!currentContent) return;
-      initListSurfaces(currentContent);
-      initFilterTabs(currentContent);
-      initActionMenus(currentContent);
-      initLayerSemantics(currentContent);
-    };
+  function navigateTo(href, onCommit) {
+    return loadPage(resolveNavigationTarget(href), {push:true, onCommit});
+  }
 
-  async function loadPage(target, options) {
-    const requested = target instanceof URL ? target : new URL(target, window.location.href);
-    const url = merchantDestination(requested);
-    // Schedule pages and the cruise product editor use page-specific styles and ordered dependencies.
-    // Keep this in loadPage so links, page tabs, direct callers and history navigation all agree.
-    const schedulePages = ["tour/schedules.html", "tour/schedules-detail.html"];
-    const isCruiseProductEditor = route => fileFromUrl(route) === "product/product-cruise-edit.html"
-      || (fileFromUrl(route) === "product/product-self-edit.html" && route.searchParams.get("type") === "cruise");
-    const current = currentRouteUrl || new URL(window.location.href);
-    // Air invoice approval needs its agreement scripts before the inline approval code runs.
-    const airWorkspace = route => route.searchParams.get("business") === "airclose"
-      || route.searchParams.has("fromAirWork")
-      || route.searchParams.get("business") === "air" && /\/(dashboard|data\/[^/]+)\.html$/.test(route.pathname);
-    if (airWorkspace(url) || airWorkspace(current)
-      || schedulePages.includes(fileFromUrl(url))
-      || schedulePages.includes(fileFromUrl(current))
-      || isCruiseProductEditor(url) || isCruiseProductEditor(current)
-      || url.searchParams.has("cruiseInternal") || current.searchParams.has("cruiseInternal")) {
+  // 资金和对账的两个菜单各用同一页面，切换时按新地址同步菜单和页签。
+  window.caesarSyncAirRoute = () => {
+    const next = new URL(location.href);
+    if (!/\/finance\/air-(funds|reconciliation)\.html$/.test(next.pathname)) return;
+    currentRouteUrl = next;
+    if (document.querySelector(".topbar-left")) syncNavActive(fileFromUrl(next));
+  };
+  window.caesarNavigateTo = navigateTo;
+  window.caesarLoadPage = loadPage;
+  window.caesarRefreshListSurfaces = () => {
+    const currentContent = document.querySelector(".main-area > .content");
+    if (!currentContent) return;
+    initListSurfaces(currentContent);
+    initFilterTabs(currentContent);
+    initActionMenus(currentContent);
+    initLayerSemantics(currentContent);
+  };
+
+  let pageScope;
+  let pendingRoute;
+  let mounting;
+  let historyIndex;
+  const routeBody = document.body;
+
+  function resetPage(route) {
+    window.CaesarActionMenus?.close?.();
+    hidePrimaryTooltip();
+    // 清除离开页面的浮层及按需加载的样式。主题、侧栏折叠、导航和公共样式保留。
+    for (const node of Array.from(routeBody.children)) {
+      if (node !== bootScript && node !== primaryTooltip && !node.matches(".layout")) node.remove();
+    }
+    for (const node of pageStyles(document, currentRouteUrl)) {
+      if (!route?.styles.some(entry => entry.style === node)) node.remove();
+    }
+    for (const name of routeBody.getAttributeNames()) {
+      if (name !== "class") routeBody.removeAttribute(name);
+    }
+    routeBody.className = routeBody.classList.contains("nav-primary-only") ? "nav-primary-only" : "";
+    document.documentElement.classList.remove("data-report-ui-enabled", "batch-drawer-embed-mode");
+    delete document.documentElement.dataset.paymentEmbedded;
+    if (!route) return;
+    const { doc, styles } = route;
+    for (const attr of doc.body.attributes) routeBody.setAttribute(attr.name, attr.value);
+    for (const {style, media} of styles) {
+      style.media = media;
+      if (!style.isConnected) document.head.append(style);
+    }
+    document.title = doc.title;
+  }
+
+  async function mountRoute(url, route, options) {
+    const file = fileFromUrl(url);
+    const source = options.push ? new URL(location.href) : currentRouteUrl;
+    options.onCommit?.();
+    saveAirView(source);
+    pageScope.dispose();
+    const content = document.createElement("section");
+    content.className = "content caesar-content-loading";
+    document.querySelector(".main-area > .content").replaceWith(content);
+    resetPage(route);
+    if (options.push) history.pushState({ caesarPjax: true }, "", url.href);
+    else if (url.href !== location.href) history.replaceState({ caesarPjax: true }, "", url.href);
+    historyIndex = window.navigation?.currentEntry?.index;
+    currentRouteUrl = url;
+    syncNavActive(file);
+    syncRouteTools();
+    pageScope = startPageScope(false);
+    content.setAttribute("aria-busy", "true");
+    try {
+      if (route) {
+        content.append(...Array.from(route.doc.body.childNodes, node => document.importNode(node, true)));
+        await runPageScripts(route.scripts, content);
+      } else {
+        showDemoUnavailablePage(content, url);
+      }
+    } finally {
+      pageScope.finish();
+      content.removeAttribute("aria-busy");
+    }
+    currentRouteUrl = new URL(location.href);
+    window.caesarRefreshListSurfaces();
+    restoreAirView();
+    if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
+  }
+
+  async function loadPage(target, options = {}) {
+    const url = merchantDestination(new URL(target, location.href));
+    if (!isMerchantPage(url)) {
       window.location.href = url.href;
       return;
     }
-    const content = document.querySelector(".content");
-
-    if (!content) {
-      showPageLoadError(null, url, new Error("页面外壳未初始化"));
-      return;
-    }
-
-    const nextFile = fileFromUrl(url);
-    if (!isDemoFileAllowed(nextFile)) {
-      if (options && options.push && url.protocol !== "file:") {
-        history.pushState({ caesarPjax: true }, "", url.href);
-      }
-      else if (url.href !== requested.href) history.replaceState({ caesarPjax: true }, "", url.href);
-      currentRouteUrl = url;
-      syncNavActive(nextFile);
-      showDemoUnavailablePage(content, url);
-      return;
-    }
-
-    content.classList.add("caesar-content-loading");
-
+    // 只取消尚未提交的加载。开始执行页面脚本后，下一次切换等本次初始化结束再处理。
+    pendingRoute?.abort();
+    const request = pendingRoute = new AbortController();
+    const { signal } = request;
+    const pending = [];
+    let committed = false;
     try {
-      const doc = await loadRouteDocument(url);
-      const nextFile = fileFromUrl(url);
-      const { nodes, scripts } = collectPageNodes(doc, url);
-
-      content.replaceChildren(...nodes);
-      if (doc.title) document.title = doc.title;
-      if (options && options.push && url.protocol !== "file:") {
-        history.pushState({ caesarPjax: true }, "", url.href);
+      if (mounting) await mounting;
+      if (signal.aborted) return;
+      if (options.push && url.href === location.href) {
+        syncNavActive(fileFromUrl(url));
+        return;
       }
-      else if (url.href !== requested.href) history.replaceState({ caesarPjax: true }, "", url.href);
-      currentRouteUrl = url;
-
-      syncNavActive(nextFile);
-      initListSurfaces(content);
-      initFilterTabs(content);
-      initActionMenus(content);
-      initLayerSemantics(content);
-      runPageScripts(scripts);
-      window.caesarRefreshListSurfaces();
-      content.scrollTop = 0;
+      if (!pageScope.canLeave()) {
+        if (!options.push) restorePreviousAddress();
+        return;
+      }
+      document.querySelector(".main-area > .content").classList.add("caesar-content-loading");
+      const allowed = isDemoFileAllowed(fileFromUrl(url));
+      const route = allowed ? await prepareRoute(url, signal, pending) : null;
+      if (signal.aborted) return;
+      if (allowed && !route) {
+        // 独立入口及旧地址跳转页保留原页面生命周期。
+        window.location.href = url.href;
+        return;
+      }
+      committed = true;
+      mounting = mountRoute(url, route, options).finally(() => { mounting = null; });
+      await mounting;
     } catch (error) {
-      showPageLoadError(content, url, error);
+      if (signal.aborted) return;
+      if (committed) showPageLoadError(null, url, error);
+      else {
+        if (!options.push) restorePreviousAddress();
+        showToast("页面未能加载，请重试。", {type:"error", title:error.message});
+      }
     } finally {
-      content.classList.remove("caesar-content-loading");
+      for (const node of pending) {
+        if (!committed || node.rel === "preload") node.remove();
+      }
+      if (pendingRoute === request) {
+        pendingRoute = null;
+        document.querySelector(".main-area > .content")?.classList.remove("caesar-content-loading");
+      }
     }
+  }
+
+  function restorePreviousAddress() {
+    const delta = historyIndex - window.navigation?.currentEntry?.index;
+    if (delta) history.go(delta);
+    else history.pushState({caesarPjax:true}, "", currentRouteUrl.href);
   }
 
   function showPageLoadError(content, url, error) {
@@ -2433,15 +2546,19 @@
     document.documentElement.dataset.pjaxReady = "true";
 
     history.replaceState({ caesarPjax: true }, "", window.location.href);
+    historyIndex = window.navigation?.currentEntry?.index;
+    window.navigation?.addEventListener("currententrychange", event => {
+      if (event.navigationType === "replace") currentRouteUrl = new URL(location.href);
+    });
 
-    document.addEventListener("click", (event) => {
+    window.addEventListener("click", (event) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
       const link = event.target.closest("a[href]");
       if (!isPjaxLink(link)) return;
 
       event.preventDefault();
-      navigateTo(link.getAttribute("href"));
+      navigateTo(link.href);
     });
 
     document.addEventListener("click", (event) => {
@@ -2467,6 +2584,10 @@
     }, true);
 
     window.addEventListener("popstate", () => {
+      if (location.href === currentRouteUrl.href) {
+        pendingRoute?.abort();
+        return;
+      }
       loadPage(new URL(window.location.href), { push: false });
     });
   }
@@ -3678,36 +3799,25 @@
     }
   }
 
-  function loadDemoConfig(callback) {
-    if (window.CAESAR_DEMO_CONFIG_LOADED === true) {
-      callback();
-      return;
-    }
-
-    const script = document.createElement("script");
-    const scriptBase = new URL(bootScript.src || "../shared/nav-merchant.js", window.location.href);
-    script.src = new URL("demo-config.js", scriptBase).href;
-    script.dataset.caesarDemoConfig = "true";
-    script.onload = () => {
-      window.CAESAR_DEMO_CONFIG_LOADED = true;
-      callback();
-    };
-    script.onerror = () => {
-      window.CAESAR_DEMO_CONFIG_LOADED = true;
-      callback();
-    };
-    document.head.appendChild(script);
+  // 导航不再等待配置请求。默认全量菜单可立即使用，配置文件并行加载。
+  if (!window.CAESAR_DEMO_CONFIG_LOADED) {
+    const config = document.createElement("script");
+    config.src = new URL("demo-config.js", bootScript.src).href;
+    config.dataset.caesarDemoConfig = "true";
+    config.onload = () => { window.CAESAR_DEMO_CONFIG_LOADED = true; };
+    document.head.append(config);
   }
 
-  function startNav() {
-    loadDemoConfig(initNav);
-  }
-
-  applyMerchantAppearance();
-
+  initNav();
+  pageScope = startPageScope(true);
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", startNav);
-  } else {
-    startNav();
-  }
+    const initial = pageScope;
+    mounting = new Promise(resolve => {
+      document.addEventListener("DOMContentLoaded", () => setTimeout(() => {
+        initial.finish();
+        mounting = null;
+        resolve();
+      }, 0), {once:true});
+    });
+  } else pageScope.finish();
 })();

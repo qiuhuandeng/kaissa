@@ -371,7 +371,9 @@
   }
 
   window.CaesarDataReportUI = { standardize };
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  const observer = new MutationObserver(schedule);
+  observer.observe(document.body, { childList: true, subtree: true });
+  window.caesarPageSignal?.addEventListener('abort', () => observer.disconnect(), { once:true });
   window.addEventListener('caesar:report-view-changed', standardize);
   schedule();
 })();

@@ -46,41 +46,43 @@ async function checkTabs(page, name) {
     page.setDefaultTimeout(7000);
     page.on('pageerror', error => errors.push(error.message));
     const base = 'http://127.0.0.1:' + server.address().port + '/';
+    // 切换内容不会触发下一次 window.load，须等目标页的脚本和业务内容就绪。
+    const ready = selector => page.locator('.main-area > .content:not(.caesar-content-loading) ' + selector).first().waitFor();
     // Start on the list without the cruise-only head dependencies, then use the real row link.
     await page.goto(base + 'merchant/tour/schedules.html');
     await page.locator('#scheduleRows a.table-main-link').filter({ hasText: 'CZ20261112002' }).click();
     await page.waitForURL('**/schedules-detail.html?**');
-    await page.waitForLoadState('load');
+    await ready('#detailPageTitle');
     check('列表进入上海邮轮团期正确初始化', await page.locator('#detailPageTitle').textContent() === '邮轮团期详情');
     check('保留团期和航次参数', new URL(page.url()).searchParams.get('scheduleNo') === query.get('scheduleNo') && new URL(page.url()).searchParams.get('voyage') === query.get('voyage'));
     check('显示本团名称与日期', (await page.locator('.schedule-detail-page').innerText()).includes(query.get('product')) && (await page.locator('#summaryDepart').innerText()).includes('2026-11-12'));
     await checkTabs(page, '上海邮轮团期');
     await page.locator('.page-tabs a').filter({ hasText: '团期管理' }).click();
     await page.waitForURL('**/schedules.html');
-    await page.waitForLoadState('load');
+    await ready('#scheduleRows tr[data-index]');
     check('顶部标签返回团期列表', await page.locator('#scheduleRows tr[data-index]').count() > 0);
     await page.goBack();
-    await page.waitForLoadState('load');
+    await ready('#detailPageTitle');
     await checkTabs(page, '浏览器后退回详情');
     await page.goForward();
-    await page.waitForLoadState('load');
+    await ready('#scheduleRows tr[data-index]');
     check('浏览器前进回列表', await page.locator('#scheduleRows tr[data-index]').count() > 0);
 
     // Navigation into the list must also load its own dependencies in order.
     await page.goto(base + 'merchant/dashboard.html');
     await page.evaluate(() => window.caesarNavigateTo('tour/schedules.html'));
     await page.waitForURL('**/schedules.html');
-    await page.waitForLoadState('load');
+    await ready('#scheduleRows tr[data-index]');
     check('其他模块进入团期列表', await page.locator('#scheduleRows tr[data-index]').count() > 0);
     for (const [type, label] of [['group', '跟团游'], ['train', '专列'], ['study', '研学']]) {
       await page.locator('#scheduleRows a.table-main-link[href*="type=' + type + '"]').first().click();
       await page.waitForURL('**/schedules-detail.html?**');
-      await page.waitForLoadState('load');
+      await ready('#detailPageTitle');
       check(label + '原详情正确初始化', await page.locator('#detailPageTitle').textContent() === label + '团期详情');
       await checkTabs(page, label);
       await page.getByRole('link', { name: '返回', exact: true }).click();
       await page.waitForURL('**/schedules.html');
-      await page.waitForLoadState('load');
+      await ready('#scheduleRows tr[data-index]');
     }
     for (const protocol of ['http', 'file']) {
       const target = protocol === 'http' ? base + detail : pathToFileURL(path.join(root, 'merchant/tour/schedules-detail.html')).href + '?' + query;

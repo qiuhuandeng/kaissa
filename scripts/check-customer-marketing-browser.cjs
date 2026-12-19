@@ -286,7 +286,7 @@ const assert=require('node:assert/strict'),log=console.log;
    await p.waitForTimeout(200);
    assert.match(await txt('#result'),/225000/);
    await click('#application a[href*=approvalNo]');
-   await p.waitForTimeout(340);
+   await p.locator('.content #approvalOpinion').waitFor({state:'visible'});
    assert.match(await txt(),/包船梯度价/);
    await p.fill('#approvalOpinion','核对硬切新价与有效期');
    await click('#approvalSubmitBtn');

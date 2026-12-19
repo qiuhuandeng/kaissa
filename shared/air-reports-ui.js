@@ -11,7 +11,7 @@
   'cashflow-reports.html':['收付明细','cash','transfer'],
   'prepayment-reports.html':['预款查询','advances']
  };
- const def=pages[file],q=new URLSearchParams(location.search),host=document.querySelector('.report-navigation-shell')||document.querySelector('main');
+ const def=pages[file],q=new URLSearchParams(location.search),host=document.querySelector('.report-navigation-shell')||document.querySelector('main:not(.main-area)');
  if(!Q||!def||!host)return;
  if(q.get('business')!=='air'){
   const a=document.createElement('a');a.href=file+'?business=air';a.textContent='航服查询';a.className='btn btn-secondary az-entry';host.before(a);return;

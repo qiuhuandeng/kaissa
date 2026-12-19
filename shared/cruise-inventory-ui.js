@@ -545,5 +545,6 @@ if(kind==='inventory'||kind==='voyages'){
  else if(stock(id))stockDetail(id);
  else if(voyage(id))voyageDetail(id,entryParams.get('tab')==='products'?'关联产品':'基本信息');
 }
-setInterval(()=>{if(!layer){const before=s.positions.filter(p=>p.status==='临时锁定').length,after=M.read().positions.filter(p=>p.status==='临时锁定').length;if(before!==after){render();toast('到期锁位已释放');}}},15000);
+const expiryTimer=setInterval(()=>{if(!layer){const before=s.positions.filter(p=>p.status==='临时锁定').length,after=M.read().positions.filter(p=>p.status==='临时锁定').length;if(before!==after){render();toast('到期锁位已释放');}}},15000);
+window.caesarPageSignal?.addEventListener('abort',()=>clearInterval(expiryTimer),{once:true});
 })();
