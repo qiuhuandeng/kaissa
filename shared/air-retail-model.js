@@ -53,8 +53,8 @@
   }
   function search(o,query,business={}){
     if(!query)return true;
-    const fields=[o.id,o.businessNo,o.customer,o.contact,o.payer,o.group,o.externalGroup,...(o.previousGroups||[]),o.passNo,o.sourceOrder,o.bookingPnr,o.bookingAirlineNo,
-      o.retailSource?.unit,o.retailSource?.channel,...(o.sourceOrders||[]),...(o.passHistory||[]).flatMap(x=>[x.previous,x.next]),
+    const fields=[o.id,o.businessNo,o.airGroup,o.internalGroup,o.productName,o.contactPhone,o.contactEmail,o.personalName,o.customer,o.contact,o.payer,o.group,o.externalGroup,...(o.previousGroups||[]),o.passNo,o.sourceOrder,o.bookingPnr,o.bookingAirlineNo,
+      ...(o.legs||[]).flatMap(l=>[l.flight,l.from,l.to]),o.retailSource?.unit,o.retailSource?.channel,...(o.sourceOrders||[]),...(o.passHistory||[]).flatMap(x=>[x.previous,x.next]),
       ...(o.people||[]).flatMap(p=>[p.name,p.english]),...(o.tickets||[]).flatMap(t=>[t.ticket,t.pnr,t.airlineNo,t.oldTicket,t.newTicket])];
     for(const c of business.changes||[]){
       if(c.orderId!==o.id)continue;

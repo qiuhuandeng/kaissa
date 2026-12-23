@@ -2,13 +2,13 @@
  'use strict';
  const Q=window.AirReports,file=location.pathname.split('/').pop();
  const pages={
-  'order-report-details.html':['订单明细','daily','bsp','platform'],
-  'settlement-reports.html':['业务毛利','profit','overview','changes'],
+  'order-report-details.html':['订单明细','daily','bspDiff'],
+  'settlement-reports.html':['业务毛利','ticketSettlement','profit','overview','changes'],
   'balance-reports.html':['往来账龄','balances','overdue'],
-  'accounting-reports.html':['核算核对','unsettled','internal'],
-  'invoice-reports.html':['票款核对','invoices','allocation'],
-  'product-reports.html':['产品分析','seats'],
-  'cashflow-reports.html':['收付明细','cash','transfer'],
+  'accounting-reports.html':['核算核对','paidPending','unsettled','internal'],
+  'invoice-reports.html':['票款核对','billSummary','invoices','allocation'],
+
+  'cashflow-reports.html':['收付明细','receipts','payments','cash','transfer'],
   'prepayment-reports.html':['预款查询','advances']
  };
  const def=pages[file],q=new URLSearchParams(location.search),host=document.querySelector('.report-navigation-shell')||document.querySelector('main:not(.main-area)');
@@ -19,9 +19,23 @@
  document.querySelectorAll('.report-navigation-shell,.report-navigation-content,#finance-cashflow,.finance-report-page').forEach(e=>{e.hidden=true;e.dataset.airHidden='true';});
  const root=document.createElement('main');
  root.id='air-reports-app';root.className='ab-app az-app az-report';host.before(root);
+ Object.assign(Q.catalog,{
+  receipts:{name:'收款报表',basis:'实际到账日',headers:Q.catalog.cash.headers,numeric:[4]},
+  payments:{name:'付款报表',basis:'实际付款日',headers:['付款日期','类型','付款节点','回单','付款金额','机票订单','内部团号','客户 / 团名','供应商','结算单及进度'],numeric:[4]},
+  paidPending:{name:'已付款未提结算',basis:'实际付款日',headers:['付款日期','类型','付款节点','回单','付款金额','未提金额','机票订单','内部团号','客户 / 团名','供应商','结算单及进度'],numeric:[4,5]},
+  ticketSettlement:{name:'结算报表',basis:'结算期间',headers:['期间','结算单','状态','机票订单','内部团号','票号','国内 / 国际','航司','出票方式','出票日期','退票日期','收入','采购成本','票面价','税费'],numeric:[11,12,13,14]},
+  billSummary:{name:'发票报表',basis:'开票或登记日',headers:['日期','类型','申请单','机票订单','内部团号','往来方','项目','税率','金额','状态','票号'],numeric:[8]},
+  bspDiff:{name:'BSP 对账差异',basis:'账期',headers:['账期','批次','业务','票号','出票日期','航司','订单','内部团号','账单金额','结算成本','差异','人工处理'],numeric:[8,9]}
+ });
  const types=def.slice(1),states={},role='superadmin';
  let kind=types.includes(q.get('report'))?q.get('report'):types[0],page=1;
  const notes={
+  receipts:'按已确认到账记录列示，预收转实收不重复计现金。',
+  payments:'按实付回单逐笔列示，定金与票款分列。',
+  paidPending:'按订单依付款先后扣除已提结算覆盖的采购成本。退回补充的单据仍需重提。',
+  ticketSettlement:'按送审及通过的结算批次列示收入、成本和采购票。退改按差额单列示。',
+  billSummary:'销项按申请和开票结果，进项按登记及财务审核结果查询。',
+  bspDiff:'按账期和导入批号保留原始差异，人工处理不改订单和结算。',
   daily:'有效交易按整票去重，退票列负数。导入记录含重复、未应用和更正记录，不计入合计。改签采购增减不明时保留待核。',
   bsp:'对方与系统分别列示原额，缺行保留待核。',
   platform:'按航司订单号核对扣款和退回。缺少交易或未提结算时，按单号回采购对账核实。',
@@ -39,12 +53,63 @@
   transfer:'同一转团单并列转出和转入，按任一团号均可查到整笔。转团不计现金，缺行时差额待核。',
   advances:'按原款列当前可用余额。平台扣款扣除退回余额，期初另列。账户余额不按单笔日期分摊。'
  };
- const directions={overdue:['应收','应付'],balances:['应收','应付'],invoices:['开票','收票'],allocation:['开票','收票'],
+ const directions={paidPending:['定金','票款'],payments:['定金','票款'],billSummary:['销项','进项'],overdue:['应收','应付'],balances:['应收','应付'],invoices:['开票','收票'],allocation:['开票','收票'],
   cash:['收款','退款','付款','付款退回'],transfer:['收款转团','付款转团'],advances:['客户预收','供应商预付','平台余额']};
  const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const money=x=>Q.num(x)?Number(x).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):'待核';
+ function special(kind,ctx){
+  if(kind==='receipts')return Q.build('cash',ctx).filter(x=>x.direction==='收款');
+  const D=window.AirDemand;if(!D||!['payments','paidPending','ticketSettlement','billSummary','bspDiff'].includes(kind))return null;
+  const b=AirBusiness.load(),all=D.orders(),rows=[];
+  const push=(o,date,cells,direction='')=>rows.push({id:cells.join('|'),company:o.company||Q.company,currency:o.currency||'CNY',partner:o.customer,group:D.group(o),date,cells,direction});
+  if(kind==='payments'||kind==='paidPending'){
+   for(const o of all){
+    if(!Number(o.paid))continue;
+    const batches=D.batches(o,b),submitted=batches.filter(s=>s.state==='审核中'||s.versions.length);
+    let covered=D.sum(submitted.flatMap(s=>s.lines.filter(l=>l.orderId===o.id)),'cost');
+    const plan=o.purchase?.plan||[{type:'票款',paid:o.paid,paidAt:o.tradeDate,ref:'期初已付'}];
+    for(const r of plan.filter(r=>r.paid>0)){
+     const receipts=r.receipts?.slice()||[],prior=D.round(r.paid-D.sum(receipts,'amount'));
+     if(prior>0)receipts.unshift({amount:prior,date:r.paidAt,ref:r.ref});
+     for(const x of receipts){
+      const open=D.round(Math.max(0,x.amount-covered));covered=Math.max(0,D.round(covered-x.amount));
+      const type=r.type==='票款'?'票款':'定金';
+      if(kind==='paidPending'&&!open)continue;
+      push(o,x.date,[x.date||'待核',type,r.type,x.ref,x.amount,...(kind==='paidPending'?[open]:[]),o.id,D.group(o),[o.customer,o.externalGroup,o.productName].filter(Boolean).join(' / '),o.supplier,batches.map(s=>s.id+' '+s.state).join(' / ')||'未提'],type);
+     }
+    }
+   }
+   if(kind==='payments')for(const x of Q.build('cash',ctx).filter(x=>x.direction==='付款')){
+    const type=/押|定金|预付/.test(x.cells.join(' '))?'定金':'票款';
+    rows.push({...x,direction:type,cells:[x.date,type,x.cells[8],x.cells[5]||x.cells[1],x.cells[4],x.cells[6],x.group||'—','—',x.partner,'原付款记录']});
+   }
+  }
+  if(kind==='ticketSettlement')for(const s of b.settlements.filter(s=>s.versions.length||s.state==='审核中')){
+   for(const l of s.lines){
+    const o=b.orders.find(o=>o.id===l.orderId);if(!o)continue;
+    const live=D.issued(o,b),ts=D.batchTickets(o,l,b);
+    const list=ts.length?ts:[{cost:l.cost,sale:l.sale}];
+    list.forEach((t,i)=>{
+     const part=k=>D.round(l[k]*(i+1)/list.length)-D.round(l[k]*i/list.length);
+     push(o,s.period+'-01',[s.period,s.id,s.state,o.id,D.group(o),t.ticket||'—',t.region||'—',t.airline||'—',t.method||'—',t.issuedDate||'—',live.find(x=>x.ticket===t.ticket)?.refundDate||'—',l.ticketRows?t.sale:D.round(part('sale')),l.ticketRows?t.cost:D.round(part('cost')),t.fare??null,t.tax??null]);
+    });
+   }
+  }
+  if(kind==='billSummary'){
+   const db=AirClose.load();
+   for(const i of db.invoices)for(const item of i.items){
+    const s=db.sources.find(x=>x.id===item.source),o=all.find(x=>x.id===s?.order)||{...i,internalGroup:s?.group};
+    push(o,i.issuedDate||i.applied,[i.issuedDate||i.applied||'—',i.side,i.id,s?.order||'—',D.group(o),i.partner,i.item,i.taxRate||'—',item.amount*(i.kind==='红字'?-1:1),i.state,i.no||'—'],i.side);
+   }
+  }
+  if(kind==='bspDiff')for(const batch of D.docs().bills)for(const {a,t,reason,note} of batch.diffs.filter(r=>!r.matchedLater)){
+   const v=a||t;push({internalGroup:t?.group,currency:t?.currency||batch.currency},batch.period+'-01',[batch.period,batch.id,v.kind,v.ticket,v.issuedDate,v.airline,t?.order||'—',t?.group||'—',a?Number(a.cost):null,t?.cost??null,reason,note||'待处理']);
+  }
+  return rows;
+ }
  function query(filter){
-  const data=Q.build(kind,AirWork.read());
+  const ctx=AirWork.read(),all=special(kind,ctx)??Q.build(kind,ctx);
+  const data=kind==='paidPending'&&filter.scope==='计调'?all.filter(x=>x.group&&x.group!=='—'):all;
   return {draft:{...filter},result:Q.query(kind,data,filter,role),companies:AirWork.unique([Q.company,'上海凯撒旅游',...data.map(x=>x.company)]),
    currencies:AirWork.unique(['CNY','USD','EUR',...data.map(x=>x.currency)])};
  }
@@ -61,9 +126,10 @@
    const [key,value]=Array.isArray(x)?x:[x,x];return `<option value="${E(key)}" ${key===f[k]?'selected':''}>${E(value)}</option>`;
   }).join('')}</select>`;
   return [
-   input('q',d.axes?'单号 / 往来方 / 票号 / 旅客':'单号 / 往来方 / 票号'),input('group','团号'),select('company','公司',s.companies),select('currency','币种',[['','全部币种'],...s.currencies]),
+   input('q',d.axes?'单号 / 往来方 / 票号 / 旅客':'单号 / 往来方 / 票号'),input('group','团号'),select('company','公司',[['','全部公司'],...s.companies]),select('currency','币种',[['','全部币种'],...s.currencies]),
    d.axes&&select('axis','日期口径',d.axes),date('from','起日'),date('to','止日'),['overdue','unsettled'].includes(kind)&&date('asOf','截止日'),
-   directions[kind]&&select('direction','收付方向',[['','全部方向'],...directions[kind]]),
+   kind==='paidPending'&&select('scope','岗位范围',[['','全部岗位'],['业务财务','航服业务及财务 · 全部订单'],['计调','计调 · 内部团期']]),
+   directions[kind]&&select('direction','业务类型',[['','全部类型'],...directions[kind]]),
    kind==='balances'&&select('summary','汇总方式',['明细','按客户供应商','按团号']),
    kind==='overdue'&&select('summary','汇总方式',['明细','按客户供应商']),
    kind==='overdue'&&select('aging','到期情况',['已逾期','当日到期','未到期','到期日待核','全部计划']),

@@ -27,13 +27,13 @@ function connectOrder(db,o,r='ticket'){
  else {s.amount=value;s.received=Number(o.received||0);s.group=o.group||o.externalGroup||'';}
  if(!o.customer||!o.currency)s.issues.push('订单结算客户或币种缺失，请在原订单补齐');
  if(!number(value)||value<=0)s.issues.push('订单销售金额尚未确认，请在原订单核对');
- if(o.state!=='已出票')s.issues.push('本单尚未全部出票，本次可开票范围待财务确认；请先核对原订单');
+ if(!s.byTicket&&!o.onDemand&&o.state!=='已出票')s.issues.push('本单尚未全部出票，本次可开票范围待财务确认；请先核对原订单');
  s.internal=o.customerType==='内部';
  const buyer=o.invoiceTitle?.trim()||o.customer;
  if((s.customerId&&s.customerId!==o.customerId)||(s.title&&s.title!==buyer&&db.invoices.some(i=>live(i)&&i.items.some(x=>x.source===s.id))))s.issues.push('购方档案或抬头与原分配不一致，请核对原订单');
  else {s.title=buyer;s.customerId=o.customerId||'';}
  const signature=JSON.stringify([o.company,o.customer,o.currency,value,o.state,s.internal,buyer,o.customerId]);
- if(s.orderBasis&&s.orderBasis!==signature&&s.policy==='演示约定可申请'){s.policy='本单开票依据待核';s.policyBasis='';}
+ if(!s.byTicket&&s.orderBasis&&s.orderBasis!==signature&&s.policy==='演示约定可申请'){s.policy='本单开票依据待核';s.policyBasis='';}
  s.orderBasis=signature;
  if(s.internal){s.policy='内部供票开票政策待财务确认';s.policyBasis='';}
  return s;

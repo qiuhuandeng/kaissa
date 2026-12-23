@@ -60,8 +60,10 @@ function availableGroups(){
  return teamGroups.filter(g=>seats.some(s=>s.id===g.seat&&s.date>=day)&&g.saleState==='销售中');
 }
 function hasSource(o){return !!(o.sourceOrder||o.sourceOrders?.length);}
-function teamClearQuote(o){Object.assign(o,{bookingPnr:'',bookingAirlineNo:'',account:'',fare:'',tax:'',cost:'',sale:'',service:0,other:0,priceBasis:'',installments:[],supplierConfirmed:false,received:0,credit:{valid:false,limit:0,used:0,until:''}});}
-function teamReset(o){teamClearQuote(o);delete o.coveredTravelers;delete o.requestedSale;Object.assign(o,{group:'',sourceOrder:'',sourceOrders:[],department:'',customer:'',seat:'',seatRequest:'',supplier:'',carrier:'',legs:[leg('L1','','','','')],people:[],tickets:[],roster:{sourceVersion:1,claimed:0,accepted:0,pending:null}});}
+function teamClearQuote(o){delete o.fareLines;Object.assign(o,{bookingPnr:'',bookingAirlineNo:'',account:'',fare:'',tax:'',cost:'',sale:'',service:0,other:0,priceBasis:'',installments:[],supplierConfirmed:false,received:0,credit:{valid:false,limit:0,used:0,until:''}});}
+function teamReset(o){teamClearQuote(o);
+  if(o.onDemand)for(const k of ['externalGroup','airGroup','departOn','returnOn','productName','clientCategory','copyFrom','requestLegs','tripKind','counts'])delete o[k];
+  delete o.coveredTravelers;delete o.requestedSale;Object.assign(o,{group:'',sourceOrder:'',sourceOrders:[],department:'',customer:'',seat:'',seatRequest:'',supplier:'',carrier:'',legs:[leg('L1','','','','')],people:[],tickets:[],roster:{sourceVersion:1,claimed:0,accepted:0,pending:null}});}
 function teamMode(o,mode){if(!['按团期','按销售订单','外部委托'].includes(mode))throw Error('请选择建单来源');teamReset(o);Object.assign(o,{teamSourceMode:mode,customerType:mode==='外部委托'?'同行':'内部',source:'航司平台',terms:'预付'});}
 function teamRequest(o){const g=teamGroups.find(g=>g.id===o.group),s=seats.find(s=>s.id===g?.seat);return s?s.from+' → '+s.to+'，'+s.date+'出发 / '+s.back+'返回，'+o.people.length+'人':'';}
 // 按原销售单和旅客识别，联运与往返分段核对。修改本单时排除它自己。
@@ -105,6 +107,7 @@ function teamSelectGroup(o,id,orderId,orders=[]){
   Object.assign(o,{group:g.id,department:g.department,customer:g.customer,customerType:'内部',requestedSale:orderId||''});
   const s=seats.find(s=>s.id===g.seat);o.legs=[leg('L1',s.from,s.to,s.date,s.flight),leg('L2',s.to,s.from,s.back,s.backFlight)];
   teamSelectOrders(o,orderId?[orderId]:teamSales.filter(s=>s.group===id).map(s=>s.id),orders);
+  if(o.onDemand)return;
   const quota=teamQuota(o,orders);
   if(o.people.length&&quota?.available>=o.people.length)teamSelectSeat(o,quota.id,orders);
 }
@@ -211,7 +214,7 @@ function sourceCoverage(o){
  return o.type==='团队票'&&o.people.length>0&&o.people.every(p=>p.sourceOrder&&o.sourceOrders?.includes(p.sourceOrder));
 }
 function lateRoster(o){return o.type==='团队票'&&o.teamSourceMode==='外部委托'&&!o.teamIntake&&o.rosterLater&&o.requestedCount>0;}
-function validate(o){if(o.charterVersion)return charterRules().errors(o);const e=teamSourceErrors(o);if(!o.customer||o.customer==='待补结算客户')e.push('请选择结算客户');if(!o.operator)e.push('请填写经办人');if(o.customerType==='内部'&&!o.teamSourceMode&&(!o.department||!sourceCoverage(o)))e.push('内部供票须填写部门及来源销售订单');if(!lateRoster(o)&&!o.people.length)e.push('请先在乘客名单录入旅客');else if(o.requestedCount&&o.people.length!==Number(o.requestedCount)&&(!lateRoster(o)||o.people.length>o.requestedCount))e.push('购票需求 '+o.requestedCount+' 人，当前名单 '+o.people.length+' 人，请核对乘客名单');if(o.people.some(p=>!p.name))e.push('请补齐乘客姓名');if(!o.legs.length)e.push('至少填写1条行程');o.legs.forEach((l,i)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(l.date)||!l.flight||!l.from||!l.to||l.from===l.to)e.push('第'+(i+1)+'段日期、航班和机场不完整');if(l.additional&&!o.people.some(p=>legHasPerson(l,p.id)))e.push('第'+(i+1)+'段请在团队名单选择乘客');if(l.additional&&(!l.carrier||!l.supplier))e.push('第'+(i+1)+'段请补充航司及供票供应商');if(l.people.some(id=>!o.people.some(p=>p.id===id)))e.push('第'+(i+1)+'段存在不属于本单的乘客');});if(geo(o.legs)==='待核机场')e.push('有未知机场，请核对机场三字码');for(const f of ['fare','tax','cost','sale','service','other'])if(o[f]===''||!Number.isFinite(Number(o[f]))||Number(o[f])<0)e.push({fare:'票价',tax:'税费',cost:'预估采购成本',sale:'销售价',service:'服务费',other:'其他费用'}[f]+'须为非负金额');if(!o.priceBasis)e.push('请填写价格依据');if(!o.supplier||!o.carrier||!o.account)e.push('供应商、承运航司及结算账户须分别填写');if(!['CNY','USD','EUR'].includes(o.currency))e.push('请选择币种');if(!['现结','预付','账期'].includes(o.terms))e.push('请选择结算条件');if(!Number.isFinite(Number(o.deduction))||o.deduction<0||o.deduction>100)e.push('政策扣点须在0—100%');if(o.type!=='BSP散票'&&!o.seat&&!o.seatRequest)e.push('请选择机位或填写待确认需求');if(o.type==='包机票'&&o.source!=='包机协议')e.push('使用包机机位须选择包机协议');const s=!o.teamIntake&&seats.find(s=>s.id===o.seat);if(s&&(s.type!==o.type||s.currency!==o.currency||s.supplier!==o.supplier||(o.requestedCount||o.people.length)>s.remaining||!o.legs.some(l=>l.date===s.date&&l.from===s.from&&l.to===s.to&&l.flight===s.flight)))e.push('机位类型、币种、供应商、航期或可用数量与本单不符');if(new Set(o.people.map(p=>p.id)).size!==o.people.length)e.push('乘客编号重复');const docs=o.people.filter(p=>p.docNo).map(p=>p.docType+'|'+p.docNo);if(new Set(docs).size!==docs.length)e.push('同证件乘客重复，请保留一个人员记录');o.installments.forEach(x=>{if(!x.date||!Number.isFinite(Number(x.amount))||Number(x.amount)<=0)e.push('分次收款的日期及金额不完整');});if(o.installments.length&&money(o.installments.reduce((n,x)=>n+Number(x.amount),0))!==totals(o).sale)e.push('分次收款合计须等于本单应收');return [...new Set(e)];}
+function validate(o){if(o.charterVersion)return charterRules().errors(o);const e=teamSourceErrors(o);if(!o.customer||o.customer==='待补结算客户')e.push('请选择结算客户');if(!o.operator)e.push('请填写经办人');if(o.customerType==='内部'&&!o.teamSourceMode&&(!o.department||!sourceCoverage(o)))e.push('内部供票须填写部门及来源销售订单');if(!lateRoster(o)&&!o.people.length)e.push('请先在乘客名单录入旅客');else if(o.requestedCount&&o.people.length!==Number(o.requestedCount)&&(!lateRoster(o)||o.people.length>o.requestedCount))e.push('购票需求 '+o.requestedCount+' 人，当前名单 '+o.people.length+' 人，请核对乘客名单');if(o.people.some(p=>!p.name))e.push('请补齐乘客姓名');if(!o.legs.length)e.push('至少填写1条行程');o.legs.forEach((l,i)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(l.date)||!l.flight||!l.from||!l.to||l.from===l.to)e.push('第'+(i+1)+'段日期、航班和机场不完整');if(l.additional&&!o.people.some(p=>legHasPerson(l,p.id)))e.push('第'+(i+1)+'段请在团队名单选择乘客');if(l.additional&&(!l.carrier||!l.supplier))e.push('第'+(i+1)+'段请补充航司及供票供应商');if(l.people.some(id=>!o.people.some(p=>p.id===id)))e.push('第'+(i+1)+'段存在不属于本单的乘客');});if(geo(o.legs)==='待核机场')e.push('有未知机场，请核对机场三字码');for(const f of ['fare','tax','cost','sale','service','other'])if(o[f]===''||!Number.isFinite(Number(o[f]))||Number(o[f])<0)e.push({fare:'票价',tax:'税费',cost:'预估采购成本',sale:'销售价',service:'服务费',other:'其他费用'}[f]+'须为非负金额');if(!o.priceBasis)e.push('请填写价格依据');if(!o.onDemand&&(!o.supplier||!o.carrier||!o.account))e.push('供应商、承运航司及结算账户须分别填写');if(!['CNY','USD','EUR'].includes(o.currency))e.push('请选择币种');if(!['现结','预付','账期'].includes(o.terms))e.push('请选择结算条件');if(!Number.isFinite(Number(o.deduction))||o.deduction<0||o.deduction>100)e.push('政策扣点须在0—100%');if(!o.onDemand&&o.type!=='BSP散票'&&!o.seat&&!o.seatRequest)e.push('请选择机位或填写待确认需求');if(o.type==='包机票'&&o.source!=='包机协议')e.push('使用包机机位须选择包机协议');const s=!o.teamIntake&&seats.find(s=>s.id===o.seat);if(s&&(s.type!==o.type||s.currency!==o.currency||s.supplier!==o.supplier||(o.requestedCount||o.people.length)>s.remaining||!o.legs.some(l=>l.date===s.date&&l.from===s.from&&l.to===s.to&&l.flight===s.flight)))e.push('机位类型、币种、供应商、航期或可用数量与本单不符');if(new Set(o.people.map(p=>p.id)).size!==o.people.length)e.push('乘客编号重复');const docs=o.people.filter(p=>p.docNo).map(p=>p.docType+'|'+p.docNo);if(new Set(docs).size!==docs.length)e.push('同证件乘客重复，请保留一个人员记录');o.installments.forEach(x=>{if(!x.date||!Number.isFinite(Number(x.amount))||Number(x.amount)<=0)e.push('分次收款的日期及金额不完整');});if(o.installments.length&&money(o.installments.reduce((n,x)=>n+Number(x.amount),0))!==totals(o).sale)e.push('分次收款合计须等于本单应收');return [...new Set(e)];}
 function docGaps(p,o){const e=[];if(!p.docNo||!(/^[A-Z0-9]{5,30}$/i.test(p.docNo)))e.push('证件号码待补或有误');if(p.docType==='身份证'&&!/^\d{17}[0-9X]$/i.test(p.docNo))e.push('身份证须为18位');if(p.docType==='护照'&&(!p.english||!p.birth||!p.expiry))e.push('护照英文名、生日或有效期待补');if(p.expiry&&p.expiry<o.legs.map(l=>l.date).sort().at(-1))e.push('证件有效期不足行程日期');if(geo(o.legs)!=='国内'&&p.docType==='身份证')e.push('境外行程所需出入境证件待核');return e;}
 function sourceDemandOpen(o){return (o.sourceDemands||[]).some(d=>['待计调核对','待票务接收','待退改办理','待取消办理'].includes(d.state));}
 function issueLimit(o,day=businessDay()){
@@ -229,7 +232,10 @@ function blockers(o,today=businessDay(),funding=null,business=typeof window!=='u
    const db=F.load();F.syncOrders(db,[o],business);
    funding=F.creditCheck(db,o,today);
  }
- if(funding){if(!funding.allowed)e.push(...funding.reasons);}
+ if(o.onDemand){
+   if(!o.purchase)e.push('本单尚未登记采购');
+   else if(Number(o.paid||0)<Number(o.purchase.beforeIssue))e.push('出票前应付 '+o.currency+' '+o.purchase.beforeIssue+'，已付 '+Number(o.paid||0));
+ }else if(funding){if(!funding.allowed)e.push(...funding.reasons);}
  else if(o.retailSource){
    if(o.sourceOrder!==o.retailSource.no||!o.receiver||o.receiver!==o.retailSource.company||o.customer!==o.receiver)e.push('来源销售单或内部接收公司待核');
    if(!o.passNo)e.push('内部通行号待核，请从原单核对归属');
@@ -364,9 +370,9 @@ function ticketReview(o,ctx,scope=o.tickets){
    const person=o.people.find(p=>p.id===t.personId);
    if(person)for(const gap of docGaps(person,o))reasons.push(person.name+' · '+gap);
    if(!t.pnr||t.pnr==='UNKNOWN')reasons.push('订座编号待补');
-   if(!t.airlineNo||t.airlineNo==='日报未提供')reasons.push('航司订单号待补');
+   if((t.method==='航司平台'||!t.method&&!o.onDemand)&&(!t.airlineNo||t.airlineNo==='日报未提供'))reasons.push('航司订单号待补');
  }
- const cash=credit&&!credit.allowed&&['现结','预付'].includes(credit.terms)&&credit.remaining>0;
+ const cash=!o.onDemand&&credit&&!credit.allowed&&['现结','预付'].includes(credit.terms)&&credit.remaining>0;
  if(cash)result.remaining=credit.remaining;
  result.reasons=[...new Set(reasons)];
  result.pending=!!result.reasons.length;
@@ -383,7 +389,13 @@ function receipt(t,u,query,orderId){
    state:u.state,ticket:u.state==='已出票'?u.ticket:'',reason:u.reason||''};
  return {...t,...u,...(u.state==='已出票'?{issuedDate:u.issuedDate||businessDay()}:{}),ticket:event.ticket,requestNo,requests:[...previous,event],checkedAt:at,...(query&&u.state==='已出票'?{external:'查证回执'}:{})};
 }
-function record(o,updates,role,allOrders=[o],query=false){assertWrite(o,role);if(!['待出票','出票中'].includes(o.state))throw Error('当前状态不能登记出票');if(!updates.length)throw Error('请选择需要办理的人段');const e=query?[]:blockers(o);if(e.length)throw Error(e.join('；'));const beforeTickets=copy(o.tickets),proposed=copy(o.tickets);for(const u of updates){const i=proposed.findIndex(t=>t.personId===u.personId&&t.legId===u.legId),t=proposed[i];if(!t)throw Error('乘客或航段不属于本单');if(t.state==='已出票')throw Error('已出票人段不能重复办理');if(t.state==='结果待查'&&!query)throw Error('结果待查人段必须先查询结果');if(query&&t.state!=='结果待查')throw Error('只能查询结果待查的人段');const p=o.people.find(p=>p.id===u.personId),g=query?[]:docGaps(p,o);if(g.length)throw Error(p.name+'：'+g.join('、'));if(!['已出票','失败','结果待查'].includes(u.state))throw Error('请选择明确的出票结果');if(u.state==='已出票'){u.ticket=ticketNo(u.ticket);if(!/^\d{13}$/.test(u.ticket))throw Error('票号须为13位数字；订座编号不能代替票号');if(!u.pnr||!u.airlineNo)throw Error('请分别填写订座编号和航司订单号');const conflict=allOrders.some(other=>other.tickets.some(old=>old.state==='已出票'&&old.ticket===u.ticket&&(other.id!==o.id||old.personId!==u.personId)));if(conflict||proposed.some(old=>old.state==='已出票'&&old.ticket===u.ticket&&old.personId!==u.personId))throw Error('该票号已关联其他乘客，不能覆盖');}else if(!u.reason)throw Error('失败或待查结果须填写原因');proposed[i]=receipt(t,u,query,o.id);}o.tickets=proposed;refreshState(o);if(typeof window!=='undefined'&&window.AirFunds&&updates.some(u=>u.state==='已出票')){const F=window.AirFunds,db=F.load();F.syncOrders(db,[o],window.AirBusiness?.load());F.reserveCredit(db,o);F.save(db);}log(o,(query?'查证出票结果':'登记出票结果')+'：'+updates.length+'个人段',role,{basis:updates.map(u=>u.airlineNo||u.reason).join('；'),changes:updates.flatMap(u=>changes(beforeTickets.find(t=>t.personId===u.personId&&t.legId===u.legId),proposed.find(t=>t.personId===u.personId&&t.legId===u.legId),{state:'出票结果',ticket:'票号',pnr:'订座编号',airlineNo:'航司订单号'},u.personId+' / '+u.legId+' / '))});}
+function record(o,updates,role,allOrders=[o],query=false){assertWrite(o,role);if(!['待出票','出票中'].includes(o.state))throw Error('当前状态不能登记出票');if(!updates.length)throw Error('请选择需要办理的人段');const e=query?[]:blockers(o);if(e.length)throw Error(e.join('；'));const beforeTickets=copy(o.tickets),proposed=copy(o.tickets);for(const u of updates){const i=proposed.findIndex(t=>t.personId===u.personId&&t.legId===u.legId),t=proposed[i];if(!t)throw Error('乘客或航段不属于本单');if(t.state==='已出票')throw Error('已出票人段不能重复办理');if(t.state==='结果待查'&&!query)throw Error('结果待查人段必须先查询结果');if(query&&t.state!=='结果待查')throw Error('只能查询结果待查的人段');const p=o.people.find(p=>p.id===u.personId),g=query?[]:docGaps(p,o);if(g.length)throw Error(p.name+'：'+g.join('、'));if(!['已出票','失败','结果待查'].includes(u.state))throw Error('请选择明确的出票结果');if(u.state==='已出票'){u.ticket=ticketNo(u.ticket);if(!/^\d{13}$/.test(u.ticket))throw Error('票号须为13位数字；订座编号不能代替票号');if(u.method||o.onDemand){
+ if(!['BSP','航司平台','其他'].includes(u.method)||!['国内','国际'].includes(u.region)||!u.issuedDate||!u.airline)throw Error('请核对出票方式、国内或国际、航司和出票日期');
+ if(u.method==='航司平台'&&!u.airlineNo?.trim())throw Error('航司平台出票须填航空公司订单号');
+ if(u.method==='BSP')u.airlineNo='';
+ const prior=proposed.find(x=>x.ticket===u.ticket&&x.state==='已出票'&&x.personId===u.personId);
+ if(prior&&['method','region','issuedDate','airline','airlineNo','ticketKind'].some(k=>prior[k]&&prior[k]!==u[k]))throw Error('同一票号各航段的出票资料须一致');
+}else if(!u.pnr||!u.airlineNo)throw Error('请分别填写订座编号和航司订单号');const conflict=allOrders.some(other=>other.tickets.some(old=>old.state==='已出票'&&old.ticket===u.ticket&&(other.id!==o.id||old.personId!==u.personId)));if(conflict||proposed.some(old=>old.state==='已出票'&&old.ticket===u.ticket&&old.personId!==u.personId))throw Error('该票号已关联其他乘客，不能覆盖');}else if(!u.reason)throw Error('失败或待查结果须填写原因');proposed[i]=receipt(t,u,query,o.id);}o.tickets=proposed;refreshState(o);if(typeof window!=='undefined'&&window.AirFunds&&updates.some(u=>u.state==='已出票')){const F=window.AirFunds,db=F.load();F.syncOrders(db,[o],window.AirBusiness?.load());F.reserveCredit(db,o);F.save(db);}log(o,(query?'查证出票结果':'登记出票结果')+'：'+updates.length+'个人段',role,{basis:updates.map(u=>u.airlineNo||u.reason).join('；'),changes:updates.flatMap(u=>changes(beforeTickets.find(t=>t.personId===u.personId&&t.legId===u.legId),proposed.find(t=>t.personId===u.personId&&t.legId===u.legId),{state:'出票结果',ticket:'票号',pnr:'订座编号',airlineNo:'航司订单号'},u.personId+' / '+u.legId+' / '))});}
 function templateGroups(o,carrier,version,config){
  config=config||(typeof window!=='undefined'&&window.AirClose?window.AirClose.load():null);
  const rule=config?.templates.find(x=>x.carrier===carrier&&x.version===version);
@@ -517,7 +529,22 @@ function demoImports(data){
  for(const b of [success,mixed])for(const result of b.results.filter(x=>x.state==='已应用')){const r=result.row,o=data.orders.find(o=>o.id===result.order);data.transactions.push({batch:b.id,lastBatch:b.id,mode:b.mode,company,currency:o.currency,account:o.account,source:o.source,key:r.type+'|'+r.ticket+'|'+r.date+'|'+r.flight,fingerprint:fingerprint(r),row:copy(r),order:o.id,versions:[],who:actors.ticket,basis:'演示日报第'+r.sourceRow+'行 / 票号 '+r.ticket});}
  return data;
 }
-function load({readOnly=false}={}){let data;try{data=JSON.parse(sessionStorage.getItem(key));}catch(_){}if(!data?.orders)data=seed();const needsDemo=!data.importDemoVersion;demoImports(data);if(needsDemo&&!readOnly)save(data);return data;}
+function load({readOnly=false}={}){let data;try{data=JSON.parse(sessionStorage.getItem(key));}catch(_){}if(!data?.orders)data=seed();if(typeof window!=='undefined'&&window.AirDemand&&!data.orders.some(x=>x.id==='HF-D1222')){
+ const sample=copy(data.orders.find(x=>x.id==='HF20261017002')||seed().orders[1]);
+ const plan=['一定','二定','三定','票款'].map((type,i)=>({type,amount:[800,0,0,3200][i],paid:[800,0,0,3200][i],date:'2026-12-21',paidAt:'2026-12-21',ref:'HK1221-'+i}));
+ Object.assign(sample,{id:'HF-D1222',onDemand:true,type:'团队票',teamSourceMode:'外部委托',externalGroup:'HY-1222',seatRequest:'按需采购',state:'出票中',fare:3600,tax:400,sale:4400,service:100,cost:4000,paid:4000,costBasis:'国航采购单 1221',costConfirmed:true,priceBasis:'客户确认 1221',purchase:{supplier:sample.supplier,flight:'CA1501 / CA933',date:'2026-12-21',method:'银行汇款',beforeIssue:4000,plan}});
+ Object.assign(sample.people[0],{docType:'护照',docNo:'E88000001'});sample.people.push({...copy(sample.people[0]),id:'P4',name:'李梅',english:'LI/MEI',docNo:'E88000002',gender:'女'});
+ sample.legs=[leg('L1','PEK','SHA','2027-01-15','CA1501'),leg('L2','PVG','CDG','2027-01-16','CA933')];
+ sample.legs[1].people=['P3'];sample.tickets=[];syncTickets(sample);
+ sample.tickets.filter(t=>t.personId==='P3').forEach((t,i)=>Object.assign(t,{state:'已出票',ticket:'999122200000'+(i+1),issuedDate:'2026-12-21',region:i?'国际':'国内',method:i?'航司平台':'BSP',airline:sample.carrier,airlineNo:i?'CA122102':'',ticketKind:i?'团队票':'散客票'}));
+ data.orders.unshift(sample);
+}
+if(typeof window!=='undefined'&&window.AirDemand){
+ for(const o of data.orders){
+  if(['草稿','待确认','待出票','出票中'].includes(o.state)&&!o.charterVersion&&o.type!=='包机票')o.onDemand=true;
+ }
+}
+const needsDemo=!data.importDemoVersion;demoImports(data);if(needsDemo&&!readOnly)save(data);return data;}
 function save(data){try{sessionStorage.setItem(key,JSON.stringify(data));return true;}catch(_){return false;}}
 return {orderType,seatSource,matchesSeatRoute,orderStage,lateRoster,recordReduction,reduceBeforeIssue,reducible,rosterPending,reviewContext,ticketReview,laterImport,businessDay,issueLimit,displayName,dailyCosts,withDailyCosts,cancelOrder,sourceDemandOpen,teamSource,hasSource,legHasPerson,seatForLeg,additionalLeg,company,key,copy,money,airports,roles,templates,seats,person,leg,blank,seed,totals,geo,syncTickets,docTypes,identityFields,personFields,changes,rosterDiff,protectedPerson,savePerson,rejectSource,orderChanges,log,canSee,canEdit,validate,docGaps,blockers,confirmOrder,submit,claim,accept,receiveSource,record,protectIssued,templateGroups,ticketNo,classify,importGroupIssue,previewImport,applyImport,fingerprint,demoImports,load,save};
 });

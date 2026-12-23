@@ -12,9 +12,8 @@ const grid=s=>'<div class="ab-grid">'+s+'</div>',section=(t,s)=>'<section class=
 const see=x=>(role==='superadmin'||x.company===F.roles[role].company),orders=()=>db.orders.filter(see),find=(type,id)=>{const x=F.get(db,type,id);F.access(x,role);return x;};
 const path=(params='')=>'../finance/air-funds.html'+(params?'?'+params:''),reviewPath=(type,id)=>'../approval/approvals.html?business=airfunds&type='+type+'&id='+encodeURIComponent(id);
 const a=(t,url)=>'<a class="btn btn-secondary" href="'+E(url)+'">'+E(t)+'</a>';
-function monthlyLink(o,billId){
- const bills=F.billFor(db,o.id),target=billId?'id='+encodeURIComponent(billId):bills.length===1?'id='+encodeURIComponent(bills[0].id):'order='+encodeURIComponent(o.id);
- return '<a class="ab-link" href="../finance/air-bills.html?'+target+'">客户账单</a>';
+function monthlyLink(){
+ return '按合同汇款';
 }
 function history(x){return '<ul class="ab-history">'+(x.history||[]).map(h=>'<li>'+ln(h.text)+ln(h.time+' · '+h.who,true)+'</li>').join('')+'</ul>';}
 function persist(){if(window.AirChangeFunds&&bdb){window.AirChangeFunds.refresh(db,bdb);if(!window.AirBusiness.save(bdb))throw Error('退改结果未能保存');}if(!F.save(db))throw Error('当前浏览器未允许保存，请保留本页');window.dispatchEvent(new CustomEvent('air-funds-updated'));}
@@ -39,7 +38,7 @@ if(root&&!approval){
 function syncRoute(changed=false){
  if(!root||approval||source||payment)return;
  const u=new URL(location.href);
- if(changed)for(const key of ['receipt','purchase','source','request','refund','advance','collection','collect','change','order','due','credits','platform','view','settlement'])u.searchParams.delete(key);
+ if(changed)for(const key of ['advanceOrder','payOrder','receipt','purchase','source','request','refund','advance','collection','collect','change','order','due','credits','platform','view','settlement'])u.searchParams.delete(key);
  if(tab!==fundTabs[0]||u.searchParams.has('tab'))u.searchParams.set('tab',tab);
  const payable=tab==='付款办理'&&AP;
  if(changed&&payable&&AP.mode()==='requests')u.searchParams.set('view','requests');
@@ -53,12 +52,18 @@ function syncRoute(changed=false){
 function filter(rows){const f=filters[tab]||{};return rows.filter(x=>{
  const refs=tab==='收款申请'?F.collectionReceipts(db,x).flatMap(r=>[r.id,r.ref]):
   tab==='到账认款'?db.claims.filter(c=>c.receipt===x.id).flatMap(c=>[c.id,c.collectionId,...c.lines.map(l=>l.orderId)]):
-  tab==='客户预收'?x.receipts.flatMap(t=>[t.receipt.id,t.receipt.ref]):[];
+  tab==='客户预收'?x.receipts.flatMap(({receipt:r})=>[r.id,r.ref,r.sourceOrderId,r.airGroup,r.internalGroup,r.externalGroup]):[];
+ for(const id of [x.orderId,x.sourceOrderId,...(x.lines||[]).map(l=>l.orderId),...refs].filter(Boolean)){
+   const o=db.orders.find(t=>t.id===id);
+   if(o)refs.push(o.airGroup,o.group,o.externalGroup,o.productName);
+ }
+ const orig=x.receipt&&db.receipts.find(r=>r.id===x.receipt);
+ if(orig)refs.push(orig.sourceOrderId,orig.airGroup,orig.internalGroup,orig.externalGroup);
  const text=[...refs,x.collectionId,x.receipt,x.originalRef,x.agreement,x.node,x.group,x.account,...(x.executions||[]).map(e=>e.ref),x.id,x.company,x.customer,x.payer,x.supplier,x.name,x.orderId,x.billId,x.source,x.ref,x.summary,...(x.lines||[]).map(l=>l.orderId)].join(' '),day=x.date||x.createdDate||'';
  return (!f.keyword||text.toLowerCase().includes(f.keyword.toLowerCase()))&&(!f.currency||x.currency===f.currency)&&(!f.status||x.state===f.status)&&(!f.balance||(f.balance==='有可用余额'?x.available>0:f.balance==='有处理中款项'?x.claimPending+x.refundPending>0:x.available===0))&&(!f.method||x.method===f.method)&&(!f.account||x.collectionAccount?.id===f.account)&&(!f.from||day>=f.from)&&(!f.to||day<=f.to);
 });}
-function filterBar(states){if(tab==='客户预收'){const f=filters[tab]||{};return '<div class="filter-card filter-card-compact ab-filter"><input id="af-search" aria-label="客户或收款公司" placeholder="客户 / 收款公司 / 银行流水" value="'+E(f.keyword||'')+'"><select id="af-currency" aria-label="币种">'+opts([['','全部币种'],'CNY','USD','EUR'],f.currency)+'</select><select id="af-balance" aria-label="余额范围">'+opts([['','全部余额'],'有可用余额','有处理中款项','无可用余额'],f.balance)+'</select>'+btn('查询','search')+btn('重置','reset')+'</div>';}if(tab==='收款申请')states=db.links.filter(see).map(p=>F.collectionProgress(db,p).status);if(tab==='到账认款')states=db.receipts.filter(see).map(r=>F.receiptStatus(db,r));const f=filters[tab]||{},income=['收款申请','到账认款'].includes(tab);return '<div class="filter-card filter-card-compact ab-filter"><input id="af-search" aria-label="单号、客户或流水号" placeholder="单号 / 客户 / 流水号" value="'+E(f.keyword||'')+'"><select id="af-currency" aria-label="币种">'+opts([['','全部币种'],'CNY','USD','EUR'],f.currency)+'</select><select id="af-status" aria-label="状态">'+opts([['','全部状态'],...new Set([...states,...(f.status?[f.status]:[])])],f.status)+'</select>'+
- (tab==='收款申请'?'<select id="af-method" aria-label="收款方式">'+opts([['','全部收款方式'],'支付链接','二维码','公账转账'],f.method)+'</select>':'')+
+function filterBar(states){if(tab==='客户预收'){const f=filters[tab]||{};return '<div class="filter-card filter-card-compact ab-filter"><input id="af-search" aria-label="客户或收款公司" placeholder="客户 / 团号 / 订单 / 银行流水" value="'+E(f.keyword||'')+'"><select id="af-currency" aria-label="币种">'+opts([['','全部币种'],'CNY','USD','EUR'],f.currency)+'</select><select id="af-balance" aria-label="余额范围">'+opts([['','全部余额'],'有可用余额','有处理中款项','无可用余额'],f.balance)+'</select>'+btn('查询','search')+btn('重置','reset')+'</div>';}if(tab==='收款申请')states=db.links.filter(see).map(p=>F.collectionProgress(db,p).status);if(tab==='到账认款')states=db.receipts.filter(see).map(r=>F.receiptStatus(db,r));const f=filters[tab]||{},income=['收款申请','到账认款'].includes(tab);return '<div class="filter-card filter-card-compact ab-filter"><input id="af-search" aria-label="单号、客户或流水号" placeholder="单号 / 客户 / 流水号" value="'+E(f.keyword||'')+'"><select id="af-currency" aria-label="币种">'+opts([['','全部币种'],'CNY','USD','EUR'],f.currency)+'</select><select id="af-status" aria-label="状态">'+opts([['','全部状态'],...new Set([...states,...(f.status?[f.status]:[])])],f.status)+'</select>'+
+ (tab==='收款申请'?'<select id="af-method" aria-label="收款方式">'+opts([['','全部收款方式'],'公账转账'],f.method)+'</select>':'')+
  (tab==='到账认款'?'<select id="af-account" aria-label="收款账户">'+opts([['','全部收款账户'],...F.collectionAccounts().map(a=>[a.id,a.bank+' · '+a.number])],f.account)+'</select>':'')+
  (income?'<input type="date" name="from" id="af-from" aria-label="'+(tab==='收款申请'?'申请':'到账')+'开始日期" value="'+E(f.from||'')+'"><span>至</span><input type="date" name="to" id="af-to" aria-label="结束日期" value="'+E(f.to||'')+'">':'')+btn('查询','search')+btn('重置','reset')+'</div>';}
 function head(t,actions='',back=false){return '<header class="'+(back?'page-workbar':'list-page-head')+' ab-head"><div class="ab-title">'+(back?link('返回','back'):'')+'<h1>'+E(t)+'</h1></div><div class="ab-actions">'+actions+'</div></header>';}
@@ -74,14 +79,14 @@ if(tab==='收款申请'){
 if(tab==='到账认款'){
  actions+=btn('登记到账','new-receipt','',true);
  rows=filter(db.receipts.filter(see).map(r=>({...r,parts:F.receiptBreakdown(db,r),state:F.receiptStatus(db,r)})));
- body=table(['到账单 / 银行流水','付款方 / 结算客户','收款账户','到账 / 已认款','可处理余额','到账日期','币种','状态','操作'],rows.map(r=>'<tr><td>'+ln(r.id)+ln(r.ref,true)+'</td><td>'+ln(r.payer)+ln(r.customer||'客户待确认',true)+'</td><td>'+ln(r.collectionAccount?.bank||'历史未留存')+ln(r.collectionAccount?.number||'—',true)+'</td><td>'+ln(m(r.amount,r.currency))+ln('已认 '+m(r.parts.applied,r.currency),true)+'</td><td>'+ln(m(r.parts.available,r.currency))+(r.parts.claimPending?ln('待复核 '+m(r.parts.claimPending,r.currency),true):'')+'</td><td>'+E(r.date)+'</td><td>'+E(r.currency)+'</td><td>'+tag(r.state)+'</td><td class="af-sticky">'+link('详情','receipt',r.id)+'</td></tr>'),[null,190,165,135,135,110,75,108,88]);
+ body=table(['到账单 / 银行流水','付款方 / 结算客户','收款账户','到账 / 已认款','可处理余额','到账日期','币种','状态','操作'],rows.map(r=>'<tr><td>'+ln(r.id)+ln(r.ref,true)+(r.sourceOrderId?originalOrder(r.sourceOrderId):'')+'</td><td>'+ln(r.payer)+ln(r.customer||'客户待确认',true)+'</td><td>'+ln(r.collectionAccount?.bank||'历史未留存')+ln(r.collectionAccount?.number||'—',true)+'</td><td>'+ln(m(r.amount,r.currency))+ln('已认 '+m(r.parts.applied,r.currency),true)+'</td><td>'+ln(m(r.parts.available,r.currency))+(r.parts.claimPending?ln('待复核 '+m(r.parts.claimPending,r.currency),true):'')+'</td><td>'+E(r.date)+'</td><td>'+E(r.currency)+'</td><td>'+tag(r.state)+'</td><td class="af-sticky">'+link('详情','receipt',r.id)+'</td></tr>'),[null,190,165,135,135,110,75,108,88]);
 }
-if(tab==='客户预收'){rows=filter(F.advanceAccounts(db).filter(see));body=table(['结算客户 / 收款公司','币种','可用预收','认领中','退款处理中','最近到账','操作'],rows.map(r=>'<tr><td>'+ln(r.customer)+ln(r.company,true)+'</td><td>'+E(r.currency)+'</td><td>'+m(r.available,r.currency)+'</td><td>'+m(r.claimPending,r.currency)+'</td><td>'+m(r.refundPending,r.currency)+'</td><td>'+E(r.date)+'</td><td class="af-sticky">'+link('详情','advance',r.id)+'</td></tr>'),[null,75,140,140,140,115,88]);}
+if(tab==='客户预收'){actions+=btn('登记预收','new-advance','',true);rows=filter(F.advanceAccounts(db).filter(see));body=table(['结算客户 / 收款公司','币种','可用预收','认领中','退款处理中','最近到账','操作'],rows.map(r=>'<tr><td>'+ln(r.customer)+ln(r.company,true)+'</td><td>'+E(r.currency)+'</td><td>'+m(r.available,r.currency)+'</td><td>'+m(r.claimPending,r.currency)+'</td><td>'+m(r.refundPending,r.currency)+'</td><td>'+E(r.date)+'</td><td class="af-sticky">'+link('详情','advance',r.id)+'</td></tr>'),[null,75,140,140,140,115,88]);}
 let dueView;
 if(tab==='平台预付'&&AP)AP.init();
 if(tab==='付款办理'&&AP){
  AP.init();
- actions=AP.vendor()+btn('导出','export');
+ actions=btn('订单采购付款','order-pay','',true)+AP.vendor()+btn('导出','export');
  if(AP.mode()==='due')dueView=AP.due();
 }
 if(tab==='付款办理'&&!dueView){
@@ -128,23 +133,23 @@ function advance(key){
  const a=F.advanceAccount(db,key),ids=new Set(a.receipts.map(t=>t.receipt.id)),claims=db.claims.filter(c=>ids.has(c.receipt)),refunds=db.refunds.filter(f=>ids.has(f.receipt));
  open('客户预收 · '+a.customer,
  section('客户余额',facts([['结算客户',a.customer],['收款公司',a.company],['币种',a.currency],['累计到账',m(a.incoming,a.currency)],['已用于订单',m(a.applied,a.currency)],['认领中',m(a.claimPending,a.currency)],['已退余额',m(a.refunded,a.currency)],['退款处理中',m(a.refundPending,a.currency)],['可用预收',m(a.available,a.currency)]])+'<p class="ab-muted">可用预收已扣除订单用款、认领中款项及余额退款。订单售后退款单独保留原核销记录，不转回可用预收。</p>')+
- section('逐笔来款',table(['到账单 / 流水','付款方 / 到账日','到账金额','订单用款 / 认领中','已退余额 / 退款中','可用余额','操作'],a.receipts.map(t=>{const r=t.receipt;return '<tr><td>'+ln(r.id)+ln(r.ref,true)+'</td><td>'+ln(r.payer)+ln(r.date,true)+'</td><td>'+m(t.incoming,a.currency)+'</td><td>'+ln(m(t.applied,a.currency))+ln('认领中 '+m(t.claimPending,a.currency),true)+'</td><td>'+ln(m(t.refunded,a.currency))+ln('退款中 '+m(t.refundPending,a.currency),true)+'</td><td>'+m(t.available,a.currency)+'</td><td>'+link('查看','advance-receipt',r.id)+'</td></tr>';}),[null,160,125,145,145,125,72],true))+
+ section('逐笔来款',table(['到账单 / 流水','付款方 / 到账日','到账金额','订单用款 / 认领中','已退余额 / 退款中','可用余额','操作'],a.receipts.map(t=>{const r=t.receipt;return '<tr><td>'+ln(r.id)+ln(r.ref,true)+(r.sourceOrderId?originalOrder(r.sourceOrderId):'')+'</td><td>'+ln(r.payer)+ln(r.date,true)+'</td><td>'+m(t.incoming,a.currency)+'</td><td>'+ln(m(t.applied,a.currency))+ln('认领中 '+m(t.claimPending,a.currency),true)+'</td><td>'+ln(m(t.refunded,a.currency))+ln('退款中 '+m(t.refundPending,a.currency),true)+'</td><td>'+m(t.available,a.currency)+'</td><td>'+link('查看','advance-receipt',r.id)+'</td></tr>';}),[null,160,125,145,145,125,72],true))+
  section('订单核销记录',table(['认款单 / 核销批次','原到账单','订单 / 团期','金额','状态','操作'],claims.flatMap(c=>c.lines.map(l=>'<tr><td>'+ln(c.id)+ln(c.advanceBatch||'到账认款',true)+'</td><td>'+E(c.receipt)+'</td><td>'+ln(l.orderId)+ln(l.group||'无团散票',true)+'</td><td>'+m(l.amount,a.currency)+'</td><td>'+E(c.state)+'</td><td>'+link('订单','advance-order',l.orderId)+'</td></tr>')),[null,190,180,125,90,72],true))+
  section('退款记录',table(['退款单 / 原到账','退回内容','金额','退款状态','操作'],refunds.map(f=>'<tr><td>'+ln(f.id)+ln(f.receipt,true)+'</td><td>'+ln(f.fromAdvance?'未使用预收余额':'订单退款 · '+f.orderId)+ln(f.payee,true)+'</td><td>'+m(f.amount,a.currency)+'</td><td>'+E(f.state)+'</td><td>'+link('查看','advance-refund-detail',f.id)+'</td></tr>'),[null,240,140,110,72],true)),
- (a.available>0?btn('退回余额','advance-return',key)+btn('核销预收','advance-allocate',key,true):''),{kind:'advance',advanceKey:key});
+ (a.available>0?btn('退回余额','advance-return',key)+btn('预收转实收','advance-allocate',key,true):''),{kind:'advance',advanceKey:key});
  $('#af-drawer .drawer-modal').classList.add('af-advance-drawer');
 }
 function advanceAllocate(key){
  const a=F.advanceAccount(db,key),sources=a.receipts.filter(t=>t.available>0),os=orders().filter(o=>F.advanceKey(o)===key&&F.collectible(o)&&F.due(db,o)>0);
- open('核销客户预收',facts([['客户',a.customer],['收款公司',a.company],['币种',a.currency],['可用预收',m(a.available,a.currency)]])+
- section('选择原到账款',table(['原到账单 / 付款方','到账日期','可用余额'],sources.map(t=>'<tr><td><label class="af-order-choice"><input type="checkbox" data-advance-source="'+E(t.receipt.id)+'" checked aria-label="选择 '+E(t.receipt.id)+'"><span>'+ln(t.receipt.id)+ln(t.receipt.payer+' · '+t.receipt.ref,true)+'</span></label></td><td>'+E(t.receipt.date)+'</td><td>'+m(t.available,a.currency)+'</td></tr>'),[null,120,150],true))+
+ open('预收转实收',facts([['客户',a.customer],['收款公司',a.company],['币种',a.currency],['可用预收',m(a.available,a.currency)]])+
+ section('选择原到账款',table(['原到账单 / 付款方','到账日期','可用余额'],sources.map(t=>'<tr><td><label class="af-order-choice"><input type="checkbox" data-advance-source="'+E(t.receipt.id)+'" checked aria-label="选择 '+E(t.receipt.id)+'"><span>'+ln(t.receipt.id)+(t.receipt.airGroup?ln(t.receipt.airGroup,true):'')+ln(t.receipt.payer+' · '+t.receipt.ref,true)+'</span></label></td><td>'+E(t.receipt.date)+'</td><td>'+m(t.available,a.currency)+'</td></tr>'),[null,120,150],true))+
  section('用于订单',table(['订单 / 团号','收款节点','可核销金额','本次核销'],os.map(o=>{
   const nodes=F.receivablePlan(db,o).rows.filter(x=>x.available>0),node=nodes[0];
-  return '<tr><td>'+ln(o.id)+ln(o.passNo||o.externalGroup||o.group||'无团散票',true)+'</td><td>'+nodeControl(nodes)+'</td><td class="af-limit">'+m(node?.available||0,a.currency)+'</td><td><input type="number" min="0" step="0.01" data-advance-order="'+E(o.id)+'" data-node="'+E(node?.nodeKey)+'" data-cap="'+(node?.available||0)+'" value="0" aria-label="'+E(o.id)+' 本次核销"></td></tr>';
+  return '<tr><td>'+ln(o.id)+(o.airGroup?ln('航服 '+o.airGroup,true):'')+ln(o.passNo||o.externalGroup||o.group||'内部团号 —',true)+'</td><td>'+nodeControl(nodes)+'</td><td class="af-limit">'+m(node?.available||0,a.currency)+'</td><td><input type="number" min="0" step="0.01" data-advance-order="'+E(o.id)+'" data-node="'+E(node?.nodeKey)+'" data-cap="'+(node?.available||0)+'" value="0" aria-label="'+E(o.id)+' 本次核销"></td></tr>';
  }),[null,120,140,142],true))+
  section('本次分配明细','<div id="af-advance-plan"></div>')+
  grid(field('核销说明','advanceBasis','客户已确认本次票款分配（演示）')+'<div id="af-advance-proof">'+field('付款关系依据','advanceThirdProof','客户委托付款及原流水已核对（演示）')+'</div>'),
- btn('返回客户预收','advance-back',key)+(os.length&&sources.length?btn('确认核销','advance-use',key,true):''),{kind:'advance-allocate',advanceKey:key});
+ btn('返回客户预收','advance-back',key)+(os.length&&sources.length?btn('确认转实收','advance-use',key,true):''),{kind:'advance-allocate',advanceKey:key});
  $('#af-drawer .drawer-modal').classList.add('af-advance-drawer');updateAdvancePlan(true);
 }
 function selectedAdvanceSources(){return [...layer.querySelectorAll('[data-advance-source]:checked')].map(x=>x.dataset.advanceSource);}
@@ -174,8 +179,10 @@ function advanceReturn(key,receiptId=''){
  open('退回客户预收余额',facts([['结算客户',a.customer],['收款公司',a.company],['币种',a.currency]])+grid(field('原到账款','advanceReturnSource',r.id,'text',sources.map(t=>[t.receipt.id,t.receipt.id+' · '+t.receipt.payer]))+field('退回原付款方','advancePayee',r.payer,'text',null,true)+field('退款金额','advanceRefundAmount',t.available,'number')+field('原路账户','advanceRefundAccount','原付款账户尾号 5566（演示）')+field('退款依据','advanceRefundBasis','未使用预收余额退回原付款方（演示）'))+'<p class="ab-muted">原流水 '+E(r.ref)+' · 本笔可退 '+m(t.available,a.currency)+'。本次只退所选原款；其他原款分别保留。</p>',btn('返回客户预收','advance-back',key)+btn('提交退款','advance-refund-save',key,true),{kind:'advance-return',advanceKey:key});
 }
 function originalOrder(id,label=id){
- if(!window.AirOrders?.load().orders.some(o=>o.id===id))return label===id?ln(id):'';
- return '<a class="ab-link" title="返回原单核对出票" data-original-order="'+E(id)+'" href="../tour/air-order-detail.html?id='+encodeURIComponent(id)+'&amp;tab='+encodeURIComponent('名单出票')+'">'+E(label)+'</a>';
+ const source=window.AirOrders?.load().orders.find(o=>o.id===id);
+ if(!source)return label===id?ln(id):'';
+ const group=window.AirDemand?.group(source);
+ return '<a class="ab-link" title="返回原单核对出票" data-original-order="'+E(id)+'" href="../tour/air-order-detail.html?id='+encodeURIComponent(id)+'&amp;tab='+encodeURIComponent('名单出票')+'">'+E(label)+'</a>'+(source.airGroup?ln('航服团号 '+source.airGroup,true):'')+(group?ln('内部团号 '+group,true):'');
 }
 function originalFunds(ids){
  const links=db.links.filter(p=>p.lines.some(l=>ids.includes(l.orderId)));
@@ -191,13 +198,8 @@ function originalFunds(ids){
 function requestCollection(orderRows=[],choose=false,nodeRows=[]){
  Object.assign(db,F.load());if(bdb)Object.assign(bdb,window.AirBusiness.load());F.syncSettlementOrders(db,window.AirOrders?.load().orders||[],bdb);
  if(orderRows.length)F.syncOrders(db,orderRows,bdb);
- if(orderRows.some(F.monthly)){
-  const os=orderRows.filter(F.monthly);
-  return open('月结票款',section('客户账单',os.map(o=>'<div class="af-record">'+ln(o.id+' · '+o.customer)+monthlyLink(o)+'</div>').join(''))+
-   '<p class="ab-muted">月结票款按客户已确认的账单生成申请，其他订单请另选。</p>');
- }
  const inUse=new Set(db.links.filter(p=>['待支付','部分到账','支付失败','结果待查'].includes(p.state)).flatMap(p=>p.lines.map(l=>l.orderId)));
- const eligible=orders().filter(o=>F.collectible(o)&&!F.monthly(o)&&F.due(db,o)>0&&!inUse.has(o.id));
+ const eligible=orders().filter(o=>F.collectible(o)&&F.due(db,o)>0&&!inUse.has(o.id));
  if(!orderRows.length){orderRows=eligible.slice(0,1);choose=true;}
  if(!orderRows.length)return open('申请收款','<div class="ab-empty">当前没有待收订单</div>');
  F.scope(orderRows);const os=orderRows.map(o=>F.get(db,'orders',o.id)),first=os[0];
@@ -209,7 +211,7 @@ function requestCollection(orderRows=[],choose=false,nodeRows=[]){
  const scopeRows=choose?eligible.filter(o=>F.advanceKey(o)===F.advanceKey(first)):os,accounts=F.collectionAccounts().filter(a=>a.company===first.company&&a.currency===first.currency);
  const info=(choose&&!fromOrder?grid(field('结算客户 / 币种','collectionScope',scopeIndex,'text',scopes.map((o,i)=>[i,o.customer+(o.clientUnit?' · '+o.clientUnit:'')+' · '+o.currency]))):'')+facts([['结算客户',first.customer],['收款公司',first.company],['币种',first.currency]]);
  const fixedNodes=!!nodeRows.length,defaultNode=!fixedNodes&&os.length===1?F.receivablePlan(db,first).rows.find(n=>n.available>0)?.nodeKey:'票款';
- open('申请收款',section('收款对象',info)+'<div id="af-original-funds"></div>'+section('本次收款',table(['订单 / 收款节点','可申请金额','本次申请金额'],scopeRows.map(o=>{const n=nodeRows.find(n=>n.orderId===o.id),cap=n?.available??F.due(db,o);return '<tr><td>'+(choose?'<label class="af-order-choice"><input type="checkbox" data-request-selected="'+E(o.id)+'" '+(os.some(x=>x.id===o.id)?(fromOrder?'checked disabled':'checked'):'')+' aria-label="选择 '+E(o.id)+'"><span>':'')+ln(o.id)+'<span data-request-caption="'+E(o.id)+'">'+ln(n?n.node+' · '+(n.date||'到期日待确认')+(n.period?' · '+n.period+'账期':''):(o.legs||[]).map(l=>l.flight+' '+l.date).join(' / ')||o.externalGroup||o.group||'无团散票',true)+'</span>'+(choose?'</span></label>':'')+'</td><td data-request-cap="'+E(o.id)+'">'+m(cap,o.currency)+'</td><td><input type="number" step="0.01" min="0" data-request-order="'+E(o.id)+'" data-request-node="'+E(n?.nodeKey||'')+'" data-default="'+cap+'" aria-label="'+E(o.id)+' 申请金额" value="'+cap+'"></td></tr>';}),[null,145,160],true)+grid((fixedNodes?field('收款节点','collectionNode',nodeRows.length===1?nodeRows[0].node:'按逐单节点','text',null,true):field('收款节点','collectionNode',defaultNode||'票款','text',collectionNodeOptions(os.length===1?first:null)))+field('收款方式','collectionMethod','支付链接','text',['支付链接','二维码','公账转账'])+field('收款账户','collectionAccount',accounts[0]?.id,'text',accounts.map(a=>[a.id,a.name+' · '+a.number]))+'<div id="af-collection-expiry">'+field('链接有效期','collectionHours','24','text',[[2,'2小时'],[12,'12小时'],[24,'24小时'],[48,'48小时'],[72,'72小时']])+'</div>'+field('备注','collectionRemark','机票票款（演示）'))+'<div class="af-request-total" id="af-request-total"></div>'),btn('提交申请','collection-submit','',true),{kind:'collection',ids:os.map(o=>o.id),choose,scopes,fixedNodes,singleOrder:first.id});
+ open('申请收款',section('收款对象',info)+'<div id="af-original-funds"></div>'+section('本次收款',table(['订单 / 收款节点','可申请金额','本次申请金额'],scopeRows.map(o=>{const n=nodeRows.find(n=>n.orderId===o.id),cap=n?.available??F.due(db,o);return '<tr><td>'+(choose?'<label class="af-order-choice"><input type="checkbox" data-request-selected="'+E(o.id)+'" '+(os.some(x=>x.id===o.id)?(fromOrder?'checked disabled':'checked'):'')+' aria-label="选择 '+E(o.id)+'"><span>':'')+ln(o.id)+(window.AirDemand?ln('内部团号 '+AirDemand.group(o),true):'')+'<span data-request-caption="'+E(o.id)+'">'+ln(n?n.node+' · '+(n.date||'到期日待确认')+(n.period?' · '+n.period+'账期':''):(o.legs||[]).map(l=>l.flight+' '+l.date).join(' / ')||o.externalGroup||o.group||'无团散票',true)+'</span>'+(choose?'</span></label>':'')+'</td><td data-request-cap="'+E(o.id)+'">'+m(cap,o.currency)+'</td><td><input type="number" step="0.01" min="0" data-request-order="'+E(o.id)+'" data-request-node="'+E(n?.nodeKey||'')+'" data-default="'+cap+'" aria-label="'+E(o.id)+' 申请金额" value="'+cap+'"></td></tr>';}),[null,145,160],true)+grid((fixedNodes?field('收款节点','collectionNode',nodeRows.length===1?nodeRows[0].node:'按逐单节点','text',null,true):field('收款节点','collectionNode',defaultNode||'票款','text',collectionNodeOptions(os.length===1?first:null)))+field('收款方式','collectionMethod','公账转账','text',['公账转账'])+field('收款账户','collectionAccount',accounts[0]?.id,'text',accounts.map(a=>[a.id,a.name+' · '+a.number]))+'<div id="af-collection-expiry">'+field('链接有效期','collectionHours','24','text',[[2,'2小时'],[12,'12小时'],[24,'24小时'],[48,'48小时'],[72,'72小时']])+'</div>'+field('备注','collectionRemark','机票票款（演示）'))+'<div class="af-request-total" id="af-request-total"></div>'),btn('提交申请','collection-submit','',true),{kind:'collection',ids:os.map(o=>o.id),choose,scopes,fixedNodes,singleOrder:first.id});
  $('#af-drawer .drawer-modal').classList.add('af-collection-drawer');if(!fixedNodes)applyCollectionNode();updateCollection();
 }
 function collectionNodeOptions(o){return [['票款','订单全部待收'],...(o?F.receivablePlan(db,o).rows.filter(n=>n.available>0).map(n=>[n.nodeKey,n.node+' · '+(n.date||'到期日待确认')]):[]),['自定义金额','自定义金额']];}
@@ -226,23 +228,38 @@ function updateCollection(){const ids=selectedCollectionIds(),online=val('collec
  $('#af-request-total').textContent='已选 '+ids.length+' 笔订单 · 本次申请合计 '+m(F.sum(inputs.filter(x=>!x.disabled).map(x=>Number(x.value===''?x.dataset.default:x.value))),F.get(db,'orders',current.ids[0]).currency);
 }
 function collectionUrl(id){return new URL(path('pay='+encodeURIComponent(id)),location.href).href;}
-function collectionQR(p){if(!window.qrcode)return '';const qr=qrcode(0,'M');qr.addData(collectionUrl(p.id));qr.make();return qr.createSvgTag({cellSize:3,margin:8,scalable:true});}
 function collectionView(id,readonly=true){
  Object.assign(db,F.load());if(bdb)Object.assign(bdb,window.AirBusiness.load());F.syncSettlementOrders(db,window.AirOrders?.load().orders||[],bdb);const p=find('links',id),account=p.collectionAccount,online=p.method!=='公账转账',rs=F.collectionReceipts(db,p),progress=F.collectionProgress(db,p),active=['待支付','部分到账','支付失败','结果待查'].includes(p.state),canReceive=active&&progress.status!=='余额待核';
- const body=(p.billId?section('客户账单',facts([['账单号',p.billId],['账期',p.billPeriod],['合同',p.billContract],['确认版本',p.billVersions.map(n=>'第 '+n+' 版').join('、')]])+a('返回客户账单','../finance/air-bills.html?id='+encodeURIComponent(p.billId)+'&tab='+encodeURIComponent('收款与分配'))):'')+section('收款申请',facts([['申请单号',p.id],['状态',progress.status],['结算客户',p.customer],['申请金额',m(F.sum(p.lines.map(l=>l.amount)),p.currency)],...(progress.changed?[['原单可收额减少',m(progress.changed,p.currency)]]:[]),['已到账认款',m(p.received,p.currency)],...(online?[['未认款',m(progress.remaining,p.currency)],...(p.pendingPayment?[['待查金额',m(p.pendingPayment.amount,p.currency)]]:[])]:[['到账待分',m(progress.free,p.currency)],...(progress.pending?[['认款待复核',m(progress.pending,p.currency)]]:[]),['尚缺来款',m(progress.missing,p.currency)]]),['收款方式',p.method||'支付链接'],['收款节点',p.node||'票款'],['收款账户',account?account.bank+' · '+account.number:'历史未留存'],...(online?[['有效期',new Date(p.until).toLocaleString('zh-CN',{hour12:false})]]:[])]))+
+ const body=(p.billId?section('客户账单',facts([['账单号',p.billId],['账期',p.billPeriod],['合同',p.billContract],['确认版本',p.billVersions.map(n=>'第 '+n+' 版').join('、')]])+a('返回客户账单','../finance/air-bills.html?id='+encodeURIComponent(p.billId)+'&tab='+encodeURIComponent('收款与分配'))):'')+section('收款申请',facts([['申请单号',p.id],['状态',progress.status],['结算客户',p.customer],['申请金额',m(F.sum(p.lines.map(l=>l.amount)),p.currency)],...(progress.changed?[['原单可收额减少',m(progress.changed,p.currency)]]:[]),['已到账认款',m(p.received,p.currency)],...(online?[['未认款',m(progress.remaining,p.currency)],...(p.pendingPayment?[['待查金额',m(p.pendingPayment.amount,p.currency)]]:[])]:[['到账待分',m(progress.free,p.currency)],...(progress.pending?[['认款待复核',m(progress.pending,p.currency)]]:[]),['尚缺来款',m(progress.missing,p.currency)]]),['收款方式',p.method||'支付链接'],['收款节点',p.node||'票款'],['开户银行',account?.bank||'历史未留存'],['收款账户',account?.number||'历史未留存'],...(online?[['有效期',new Date(p.until).toLocaleString('zh-CN',{hour12:false})]]:[])]))+
  (progress.status==='余额待核'?ln('原单待收金额已变化。请先核对原款，关闭原申请后可按剩余金额重新申请。',true):'')+
  section('关联订单',table(['订单 / 收款节点','申请金额','已认款','未认款'],p.lines.map(l=>'<tr><td>'+originalOrder(l.orderId)+ln(l.nodeName?(l.nodeName+' · '+(l.dueDate||'到期日待确认')+(l.billingPeriod?' · '+l.billingPeriod+'账期':'')):'票款',true)+'</td><td>'+m(l.amount,p.currency)+'</td><td>'+m(F.collectionReceived(db,p,l.orderId),p.currency)+'</td><td>'+m(F.collectionRemaining(db,p,l.orderId),p.currency)+'</td></tr>'),[null,140,140,140],true))+
  section('到账与认款记录',rs.length?table(['到账单 / 原流水','到账金额','本申请已认款','处理情况','操作'],rs.map(r=>'<tr><td>'+ln(r.id)+ln(r.ref,true)+'</td><td>'+m(r.amount,r.currency)+'</td><td>'+m(F.collectionReceived(db,p,undefined,r.id),r.currency)+'</td><td>'+E(F.receiptStatus(db,r))+'</td><td>'+(source?a('查看',path('receipt='+encodeURIComponent(r.id))):link(active&&F.receiptAvailable(db,r)>0?'认款':'查看','receipt',r.id))+'</td></tr>'),[null,115,125,110,70],true):'<p class="ab-muted">暂无到账记录</p>')+
- (online?section('支付信息',!canReceive?ln('原申请'+progress.status+'，支付入口已停用',true):p.state==='结果待查'?ln('先核对原支付回执，暂不重新付款',true):'<div class="af-collection-code">'+(active?'<div class="af-collection-qr" aria-label="演示支付二维码">'+collectionQR(p)+'</div>':'')+'<div>'+ln('演示收款链接')+'<p class="af-collection-url">'+E(collectionUrl(p.id))+'</p><div class="ab-actions">'+btn('复制链接','collection-copy',p.id)+(active?btn('下载二维码','collection-qr',p.id):'')+'</div>'+ln('演示支付 · 无真实扣款',true)+'</div></div>'):section('公账转账信息',facts([['收款户名',p.company],['开户银行',account?.bank||'历史未留存'],['收款账号',account?.number||'历史未留存'],['转账附言',p.id]])))+
  section('申请记录',history(p))+ln(p.remark||'',true);
  const foot=source?(location.pathname.endsWith('/air-order-detail.html')?'':a(active?'办理收款':'查看收款结果',path('collection='+encodeURIComponent(id)))):!readonly&&active?(p.state==='结果待查'?btn('查询结果','pay-result',p.id,true):(!canReceive?'':online?btn('登记演示结果','pay-result',p.id,true):
   (progress.missing>0?btn('登记到账','receipt-for-collection',p.id,!progress.free):''))+
   (progress.pending?'':btn('关闭申请','collection-close',p.id))):'';
  open('收款申请详情',body,foot,{kind:'collection-record',id,readonly});$('#af-drawer .drawer-modal').classList.add('af-collection-drawer','af-income-drawer');
 }
-function newReceipt(collectionId=''){
- const p=collectionId?find('links',collectionId):null,currency=p?.currency||'CNY',accounts=F.collectionAccounts().filter(a=>a.currency===currency),customer=p?.customer||orders().find(o=>o.currency===currency)?.customer||'华远科技有限公司';
- open('登记到账',grid(field('收款公司','company',F.company,'text',null,true)+field('币种','currency',currency,'text',['CNY','USD','EUR'],!!p)+field('收款账户','accountId',p?.collectionAccount?.id||accounts[0]?.id,'text',accounts.map(a=>[a.id,a.bank+' · '+a.number]),!!p)+field('客户确认情况','customerStatus','已确认客户','text',p?['已确认客户']:['已确认客户','客户待确认'])+'<div id="af-customer-field">'+field('结算客户','customer',customer,'text',null,!!p)+'</div>'+field('实际付款方','payer',customer)+field('到账金额','amount',p?F.collectionProgress(db,p).missing:3200,'number')+field('到账日期','date',F.today(),'date')+field('银行流水号','ref','DEMO-BANK-'+Date.now())+field('银行摘要','summary',p?p.id:'机票票款（演示）')+field('到账依据 / 回单名称','proof','到账回单（演示）'))+(p?section('关联收款申请',facts([['申请单号',p.id],['已认款',m(p.received,p.currency)],['尚缺来款',m(F.collectionProgress(db,p).missing,p.currency)]])):''),btn('登记并核对','register','',true),{kind:'new-receipt',collectionId,customer});
+function chooseAdvance(){
+ const list=(window.AirDemand?.orders()||orders()).filter(o=>o.company===F.company&&o.customerType!=='内部'&&o.type!=='包机票'&&!o.charterVersion&&o.customer&&!['已取消','已作废'].includes(o.state));
+ open('登记预收',grid(field('查找机票订单','findOrder','','search'))+
+   table(['订单号 / 航服团号','客户','产品名称','币种','操作'],list.map(o=>'<tr><td>'+ln(o.id)+ln(o.airGroup||'—',true)+'</td><td>'+E(o.customer)+'</td><td>'+E(o.productName||'—')+'</td><td>'+E(o.currency)+'</td><td>'+link('选择','order-advance',o.id)+'</td></tr>'),[null,154,160,75,75],true)+
+   '<p id="af-no-order" hidden>没有匹配的机票订单</p>',btn('无关联订单','unassigned-advance'),{kind:'pick-order'});
+ const input=layer.querySelector('[name=findOrder]');
+ input.placeholder='团号、订单号、产品或客户';
+ input.oninput=()=>{
+   const rows=[...layer.querySelectorAll('tbody tr')];
+   rows.forEach((tr,i)=>tr.hidden=![tr.textContent,list[i]?.externalGroup].join(' ').toUpperCase().includes(input.value.trim().toUpperCase()));
+   $('#af-no-order').hidden=rows.some(tr=>!tr.hidden);
+ };
+}
+function newReceipt(collectionId='',orderId='',advanceOnly=false){
+ const o=orderId?find('orders',orderId):null,isAdvance=!!o||advanceOnly;
+ if(o&&(o.customerType==='内部'||o.state==='已取消'||o.type==='包机票'||o.charterVersion))throw Error('请核对预收款所属订单');
+ const origin=o?section('关联机票订单',facts([['航服订单号',o.id],['航服团号',o.airGroup||'—'],['内部团号',window.AirDemand?.group(o)||'—'],['委托团号',o.externalGroup||'—'],['产品名称',o.productName||'—'],['出团 / 回团',[o.departOn,o.returnOn].filter(Boolean).join(' / ')||'—']])):'';
+
+ const p=collectionId?find('links',collectionId):null,currency=o?.currency||p?.currency||'CNY',accounts=F.collectionAccounts().filter(a=>a.currency===currency),customer=o?.customer||p?.customer||orders().find(o=>o.currency===currency)?.customer||'华远科技有限公司';
+ open(isAdvance?'登记客户预收':'登记到账',origin+grid(field('收款公司','company',F.company,'text',null,true)+field('币种','currency',currency,'text',['CNY','USD','EUR'],!!p||!!o)+field('收款账户','accountId',p?.collectionAccount?.id||accounts[0]?.id,'text',accounts.map(a=>[a.id,a.bank+' · '+a.number]),!!p)+field('客户确认情况','customerStatus','已确认客户','text',p||isAdvance?['已确认客户']:['已确认客户','客户待确认'])+'<div id="af-customer-field">'+field('结算客户','customer',customer,'text',null,!!p||!!o)+'</div>'+field('实际付款方','payer',customer)+field('到账金额','amount',p?F.collectionProgress(db,p).missing:3200,'number')+field('到账日期','date',F.today(),'date')+field('银行流水号','ref','DEMO-BANK-'+Date.now())+field('银行摘要','summary',p?p.id:isAdvance?'客户预收 '+(o?.airGroup||o?.id||''):'机票票款（演示）')+field('到账依据 / 回单名称','proof','到账回单（演示）'))+(p?section('关联收款申请',facts([['申请单号',p.id],['已认款',m(p.received,p.currency)],['尚缺来款',m(F.collectionProgress(db,p).missing,p.currency)]])):''),btn(isAdvance?'确认到账并留作预收':'登记并核对','register','',true),{kind:'new-receipt',collectionId,customer,isAdvance,orderId});
 }
 function nodeLabel(l){
  const o=db.orders.find(o=>o.id===l.orderId);
@@ -267,7 +284,7 @@ function receiptAllocation(r,customer,selected=''){
  return (p?.billId?ln('客户账单 '+p.billId+' · '+p.billContract,true):'')+
  table(['订单 / 团号','收款节点','可认领','本次分配'],rows.map(({order:o,nodes,amount})=>{
   const node=nodes[0];
-  return '<tr><td>'+ln(o.id)+ln(o.passNo||o.externalGroup||o.group||'无团散票',true)+'</td><td>'+nodeControl(nodes)+'</td><td class="af-limit">'+m(node.available,r.currency)+'</td><td><div class="af-allocation-entry"><input aria-label="分配 '+E(o.id)+'" type="number" min="0" step="0.01" data-allocate="'+E(o.id)+'" data-node="'+E(node.nodeKey)+'" data-cap="'+node.available+'" value="'+amount+'">'+link('分配','fill-allocation',o.id)+'</div></td></tr>';
+  return '<tr><td>'+ln(o.id)+(o.airGroup?ln('航服 '+o.airGroup,true):'')+ln(o.passNo||o.externalGroup||o.group||'内部团号 —',true)+'</td><td>'+nodeControl(nodes)+'</td><td class="af-limit">'+m(node.available,r.currency)+'</td><td><div class="af-allocation-entry"><input aria-label="分配 '+E(o.id)+'" type="number" min="0" step="0.01" data-allocate="'+E(o.id)+'" data-node="'+E(node.nodeKey)+'" data-cap="'+node.available+'" value="'+amount+'">'+link('分配','fill-allocation',o.id)+'</div></td></tr>';
  }),[null,120,122,172],true);
 }
 function fillAllocation(id){
@@ -300,8 +317,8 @@ function accountingTrace(r){
    a('按回单核对凭证','../finance/finance-nc.html?business=airclose&scope=funds&keyword='+encodeURIComponent(r.id)));
 }
 function receipt(n){
- const r=find('receipts',n),available=F.receiptAvailable(db,r),cs=db.claims.filter(c=>c.receipt===n),returns=db.refunds.filter(f=>f.receipt===n),customers=[...new Set([r.customer,...(window.AirCustomers?.load(db)||[]).filter(c=>c.company===r.company&&c.currency===r.currency).map(c=>c.name),...orders().filter(o=>o.company===r.company&&o.currency===r.currency).map(o=>o.customer)].filter(Boolean))],customer=r.customer||'',parts=F.receiptBreakdown(db,r),locked=cs.some(c=>['待复核','已确认'].includes(c.state))||!!r.collectionId||returns.some(f=>!['退回补充','已撤回'].includes(f.state));
- open('到账认款详情',section('原始到账',facts([['到账单号',r.id],['状态',F.receiptStatus(db,r)],['实际付款方',r.payer],['结算客户',r.customer||'待确认'],['到账金额',m(r.amount,r.currency)],['可处理余额',m(available,r.currency)],['已认款',m(parts.applied,r.currency)],['待复核',m(parts.claimPending,r.currency)],['预收已退 / 退款占用',m(parts.refunded,r.currency)+' / '+m(parts.refundPending,r.currency)],['收款银行',r.collectionAccount?.bank||'历史未留存'],['收款账号',r.collectionAccount?.number||'历史未留存'],['银行流水号',r.ref],['到账日期',r.date],['银行摘要',r.summary||'—'],['到账依据',r.proof||'—']]))+
+ const r=find('receipts',n),available=F.receiptAvailable(db,r),cs=db.claims.filter(c=>c.receipt===n),returns=db.refunds.filter(f=>f.receipt===n),customers=[...new Set([r.customer,...(window.AirCustomers?.load(db)||[]).filter(c=>c.company===r.company&&c.currency===r.currency).map(c=>c.name),...orders().filter(o=>o.company===r.company&&o.currency===r.currency).map(o=>o.customer)].filter(Boolean))],customer=r.customer||'',parts=F.receiptBreakdown(db,r),locked=!!r.sourceOrderId||cs.some(c=>['待复核','已确认'].includes(c.state))||!!r.collectionId||returns.some(f=>!['退回补充','已撤回'].includes(f.state));
+ open('到账认款详情',section('原始到账',facts([['到账单号',r.id],...(r.sourceOrderId?[['航服订单号',r.sourceOrderId],['航服团号',r.airGroup||'—'],['内部团号',r.internalGroup||'—'],['外部团号',r.externalGroup||'—']]:[]),['状态',F.receiptStatus(db,r)],['实际付款方',r.payer],['结算客户',r.customer||'待确认'],['到账金额',m(r.amount,r.currency)],['可处理余额',m(available,r.currency)],['已认款',m(parts.applied,r.currency)],['待复核',m(parts.claimPending,r.currency)],['预收已退 / 退款占用',m(parts.refunded,r.currency)+' / '+m(parts.refundPending,r.currency)],['收款银行',r.collectionAccount?.bank||'历史未留存'],['收款账号',r.collectionAccount?.number||'历史未留存'],['银行流水号',r.ref],['到账日期',r.date],['银行摘要',r.summary||'—'],['到账依据',r.proof||'—']]))+
  (available>0?section('本次处理',grid(field('结算客户','receiptCustomer',customer,'text',[['','客户待确认'],...customers],locked)+field('关联收款申请','receiptCollection',r.collectionId||'','text',receiptCollectionOptions(r,customer),!!r.collectionId)+field('处理方式','receiptMode','认领订单','text',['认领订单','保留客户预收'])+'<div id="af-payer-proof">'+field('付款关系核对依据','thirdProof','客户委托付款及订单资料已核对（演示）')+'</div>'+field('备注（选填）','receiptBasis',''))+'<div id="af-receipt-allocation">'+receiptAllocation(r,customer)+'</div><p id="af-allocation-summary" class="ab-muted"></p>'):'')+
  section('认款记录',cs.length?cs.map(c=>'<div class="af-record">'+ln(c.id)+' '+tag(c.state)+(c.transfer?ln(c.kind+' · '+c.transfer,true):'')+(c.thirdProof?ln('代付依据 · '+c.thirdProof,true):'')+c.lines.map(l=>'<p>'+originalOrder(l.orderId)+'　'+E(nodeLabel(l))+'　'+m(l.amount,r.currency)+'</p>').join('')+(c.state==='待复核'?grid(field('核对说明','claimReason-'+c.id,'到账、客户及订单金额已核对（演示）'))+btn('退回认领','claim-no',c.id)+btn('确认认款','claim-yes',c.id,true):'')+history(c)+'</div>').join(''):'<p class="ab-muted">尚未分配到订单</p>')+
  (returns.length?section('关联退款',returns.map(f=>'<div class="af-record">'+ln(f.id+' · '+m(f.amount,r.currency)+' · '+f.state)+link('查看退款','refund',f.id)+'</div>').join('')):'')+accountingTrace(r)+section('处理记录',history(r)),(r.collectionId?btn('查看收款申请','pay',r.collectionId):'')+(canTransfer(r)?btn('收款转团','transfer',n):'')+(F.refundChoices(db,r).length?btn('申请退款','receipt-return',n):'')+(available>0?btn('确认认款','receipt-handle',n,true):''),{kind:'receipt',id:n});
@@ -341,7 +358,7 @@ function updatePayTotal(){
  if(input)input.value=F.sum(rows.every(x=>x.value==='')?rows.map(x=>x.defaultValue):allocations().map(l=>l.amount));
 }
 function paymentSource(s){
- if(s.type==='BSP')return section('清算账期',facts([['清算账户',s.clearingAccount||s.account],['账期',s.agreement],['扣款日',s.date],['账单',s.reconciliation||'待核验']])+a('查看采购对账','air-reconciliation.html?kind=BSP账单'+(s.reconciliation?'&id='+encodeURIComponent(s.reconciliation):'')));
+ if(s.type==='BSP')return section('清算账期',facts([['清算账户',s.clearingAccount||s.account],['账期',s.agreement],['扣款日',s.date],['账单',s.reconciliation||'待核验']])+a('查看 BSP 大账单','air-reconciliation.html?kind=BSP账单'+(s.reconciliation?'&id='+encodeURIComponent(s.reconciliation):'')));
  if(s.platform)return section('平台充值',facts([['平台账户',s.platform],['航司',s.supplier]])+btn('平台明细','platform',s.platform));
  if(s.settlement)return section('原团采购确认',facts([['原团号',s.group],['结算单',s.settlement],['原订单',s.confirmations.flatMap(c=>c.orderIds).join('、')]])+a('查看业务结算','air-settlement.html?id='+encodeURIComponent(s.settlement)));
  return s.charter?section('项目付款依据',facts([['项目编号',s.charter],...(s.inventoryId?[['原机位采购',s.inventoryId]]:[]),['合同节点',s.node],['原付款回单',s.receipt||'—']])+(window.caesarAirCharterEnabled?a('查看包机项目','../tour/air-charter-detail.html?id='+encodeURIComponent(s.charter)):'')+(s.inventoryId?a('查看原机位采购','../tour/resource-procurement-inventory.html?kind=air&contractNo='+encodeURIComponent(s.inventoryId)):'') ):s.confirmations?section('供应商确认单',table(['确认单','原订单','采购金额'],s.confirmations.map(c=>'<tr><td>'+a('查看 '+c.number,'../tour/air-import.html?tab='+encodeURIComponent('供应商确认单')+'&confirmation='+encodeURIComponent(c.id))+'</td><td>'+E(c.orderIds.join('、'))+'</td><td>'+m(c.total,s.currency)+'</td></tr>'),[210,null,140],true)):s.inventoryId?section('机位采购来源',facts([['采购编号',s.inventoryId],['往返日期',[s.inventoryDate,s.inventoryReturn].filter(Boolean).join(' / ')],['采购航班',s.inventoryFlights],['协议节点',s.node]])+a('查看原机位采购','../tour/resource-procurement-inventory.html?kind=air&contractNo='+encodeURIComponent(s.inventoryId))):s.changeId?section('原退改依据',facts([['退改单',s.changeId],['原订单',s.orderId],['原团号',s.group||'无团散票']])+btn('查看退改款项','legacy',s.changeId)):'';}
@@ -549,7 +566,9 @@ function fields(names){return Object.fromEntries(names.map(n=>[n,val(n)]));}
 function downloadCSV(name,headers,rows){const csv='\uFEFF'+[headers,...rows].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const AP=window.AirPayableView?.({db,bdb,q,syncRoute,E,ln,m,tag,btn,link,a,opts,table,facts,section,open,render,persist,find,request,newRequest,downloadCSV,paymentSource,confirm,context:()=>current});
 const CFV=window.createAirChangeFundsViews?.({getFunds:()=>db,getBusiness:()=>bdb,open,section,facts,grid,field,btn,link,table,ln,m,E,val,persist,render,notify,newRequest,refund,collectionView,request});
-function act(action,n){if(AP?.handle(action,n))return;if(CFV?.handle(action,n,current))return;F.syncInvoiceConditions(db,window.AirClose?.load());switch(action){
+function act(action,n){
+ if(action==='order-pay')return AirDemand.purchaseList({refresh(){db=F.load();F.syncSettlementOrders(db,AirOrders.load().orders,bdb);render();}});
+ if(AP?.handle(action,n))return;if(CFV?.handle(action,n,current))return;F.syncInvoiceConditions(db,window.AirClose?.load());switch(action){
 case 'tab':tab=n;syncRoute(true);render();break;case 'search':filters[tab]=Object.fromEntries(['keyword','currency','status','method','account','from','to','balance'].map(k=>[k,root.querySelector(k==='keyword'?'#af-search':'#af-'+k)?.value.trim()||'']));syncRoute(true);render();break;case 'reset':filters[tab]={};syncRoute(true);render();break;case 'back':location.href=path();break;
 case 'close':close();break;case 'confirm-cancel':$('#af-confirm').classList.remove('show');$('#af-confirm').setAttribute('aria-hidden','true');break;case 'confirm-yes':$('#af-confirm').classList.remove('show');$('#af-confirm').setAttribute('aria-hidden','true');confirmFn?.();break;
 case 'due-list':dueList();break;
@@ -572,9 +591,21 @@ case 'collection-submit':{let ids=selectedCollectionIds();if(!ids.length)ids=cur
  const p=F.createLink(db,ids,new Date(Date.now()+Number(val('collectionHours')||24)*3600000).toISOString(),role,{method:val('collectionMethod'),accountId:val('collectionAccount'),node:collectionLabel(),remark:val('collectionRemark'),lines:[...layer.querySelectorAll('[data-request-order]')].filter(x=>ids.includes(x.dataset.requestOrder)).map(x=>({orderId:x.dataset.requestOrder,nodeKey:x.dataset.requestNode||'',amount:x.value===''?x.dataset.default:x.value}))});dirty=false;persist();render();collectionView(p.id,false);notify('收款申请已生成，实际收款金额未变');break;}
 case 'collection-close':confirm('关闭此申请的未收部分？已到账款项保留。',()=>{F.closeLink(db,n,role);dirty=false;persist();collectionView(n,false);});break;
 case 'collection-copy':navigator.clipboard.writeText(collectionUrl(n)).then(()=>notify('演示链接已复制')).catch(()=>notify('复制未成功，请选中链接复制'));break;
-case 'collection-qr':{const p=find('links',n),url=URL.createObjectURL(new Blob([collectionQR(p)],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=p.id+'-演示二维码.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);break;}
+case 'new-advance':chooseAdvance();break;
+case 'order-advance':newReceipt('',n);break;
+case 'unassigned-advance':newReceipt('','',true);break;
 case 'new-receipt':newReceipt();break;case 'receipt-for-collection':newReceipt(n);break;
-case 'register':{const currency=val('currency')||'CNY',account=F.collectionAccounts().find(a=>a.id===val('accountId'))||F.collectionAccounts().find(a=>a.currency===currency),customer=val('customerStatus')==='客户待确认'?'':val('customer')||current.customer;const r=F.register(db,{company:F.company,currency,accountId:account.id,customer,payer:val('payer')||customer||'演示付款方',amount:val('amount')||layer.querySelector('[name=amount]').defaultValue,date:val('date')||F.today(),ref:val('ref')||'DEMO-BANK-'+Date.now(),proof:val('proof')||'到账回单（演示）',summary:val('summary'),collectionId:current.collectionId||''},role);persist();tab='到账认款';render();receipt(r.id);notify('到账已登记，可继续核对款项归属');break;}
+case 'register':{
+ const o=current.orderId&&find('orders',current.orderId);
+ const origin=o?{sourceOrderId:o.id,airGroup:o.airGroup||'',internalGroup:window.AirDemand?.group(o),externalGroup:o.externalGroup||'',customerId:o.customerId,originalBuyer:o.originalBuyer}:{};
+ const currency=val('currency')||'CNY',account=F.collectionAccounts().find(a=>a.id===val('accountId'))||F.collectionAccounts().find(a=>a.currency===currency),customer=val('customerStatus')==='客户待确认'?'':val('customer')||current.customer;const draft=F.copy(db);
+ if(o&&(o.customer!==customer||o.currency!==currency||o.company!==F.company))throw Error('请核对来源订单的客户、公司和币种');
+ const r=F.register(draft,{...origin,company:F.company,currency,accountId:account.id,customer,payer:val('payer')||customer||'演示付款方',amount:val('amount')||layer.querySelector('[name=amount]').defaultValue,date:val('date')||F.today(),ref:val('ref')||'DEMO-BANK-'+Date.now(),proof:val('proof')||'到账回单（演示）',summary:val('summary'),collectionId:current.collectionId||''},role);
+ if(current.isAdvance){
+   F.handleReceipt(draft,r.id,{customer,mode:'保留客户预收',basis:r.proof},role);
+   Object.assign(db,draft);persist();tab='客户预收';render();advance(F.advanceKey(r));notify('已确认到账，款项保留为客户预收');break;
+ }
+ Object.assign(db,draft);persist();tab='到账认款';render();receipt(r.id);notify('到账已登记，可继续核对款项归属');break;}
 case 'receipt':{const key=current?.advanceKey;receipt(n);advanceTrail(key);break;}
 case 'transfer':transfer(n);break;
 case 'transfer-confirm':{
@@ -647,6 +678,14 @@ if(current?.kind==='collection'){if(e.target.name==='collectionNode')applyCollec
 document.addEventListener('click',e=>{const x=e.target.closest('a[href]');if(!dirty||!x||x.getAttribute('href').startsWith('#'))return;e.preventDefault();e.stopImmediatePropagation();confirm('当前内容未保存，确认离开吗？',()=>{dirty=false;location.href=x.href;});},true);window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});document.addEventListener('keydown',e=>{const dialog=$('#af-confirm').classList.contains('show')?$('#af-confirm'):$('#af-drawer').classList.contains('show')?$('#af-drawer'):null;if(!dialog)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(dialog.id==='af-confirm'){dialog.classList.remove('show');dialog.setAttribute('aria-hidden','true');}else close();}if(e.key==='Tab'){const all=[...dialog.querySelectorAll('button,input,select,a[href],textarea')].filter(x=>!x.disabled&&x.offsetParent!==null);if(e.shiftKey&&document.activeElement===all[0]){e.preventDefault();all.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===all.at(-1)){e.preventDefault();all[0]?.focus();}}},true);
 window.AirFundsViews={requestCollection,collectionView,orderSection(o,orderRole){F.syncOrders(db,[o],bdb);sourceOrder=o;const r=F.get(db,'orders',o.id),c=F.creditCheck(db,r),write=orderRole==='superadmin'||orderRole==='ticket';return section('客户款项',facts([['应收',m(F.sale(F.get(db,'orders',o.id)),o.currency)],['已认领',m(F.received(db,r),o.currency)],['待收',m(F.due(db,r),o.currency)],['结算方式',c.terms],['资金条件',c.allowed?(c.exception?'例外已批准':'满足演示条款'):c.reasons.join('；')]]))+(write?'<div class="ab-actions">'+a('办理收付',path('order='+encodeURIComponent(o.id)))+'</div>':'')+section('客户收款节点',(o.installments||[]).length?facts(o.installments.map((x,i)=>['第'+(i+1)+'次',x.date+' · '+m(x.amount,o.currency)])):'<p class="ab-muted">本单未安排分次收款</p>');}};
 syncRoute();render();try{if(q.get('refund'))refund(q.get('refund'));if(q.get('request'))request(q.get('request'));if(q.get('platform'))platform(q.get('platform'));if(q.get('credits')==='1')location.replace('../tour/air-customers.html?from=funds');if(q.get('due')==='1')dueList();if(q.get('advance')){tab='客户预收';render();advance(q.get('advance'));}if(q.get('receipt'))receipt(q.get('receipt'));if(q.get('collection'))collectionView(q.get('collection'),q.get('record')==='1');if(q.get('collect'))newLink(q.get('collect').split(','));if(q.get('order')&&!source)order(q.get('order'));if(q.get('change')){tab='客户退款';render();legacy(q.get('change'));}if(approval&&q.get('type')&&q.get('id'))review(q.get('type'),q.get('id'));}catch(e){fail(e.message);}
+if(root&&!approval&&q.get('advanceOrder')){
+ try{newReceipt('',q.get('advanceOrder'));syncRoute(true);}catch(e){fail(e.message);}
+}
+if(root&&!approval&&q.get('payOrder')&&window.AirDemand){
+ const o=AirDemand.orders().find(x=>x.id===q.get('payOrder'));
+ if(o?.purchase&&o.paid<o.cost)AirDemand.purchase(o,{fromOrder:true,refresh:render,toast:notify},true);
+ else if(o?.purchase)AirDemand.drawer(null,'采购付款记录',AirDemand.heading(o)+AirDemand.purchaseInfo(o),'',{});
+}
 if(root&&!approval&&q.get('purchase'))try{purchase(q.get('purchase'));}catch(e){fail(e.message);}
 if(root&&!approval&&q.get('source')){try{find('sources',q.get('source'));newRequest('',q.get('source'));}catch(e){fail(e.message);}}
 })();

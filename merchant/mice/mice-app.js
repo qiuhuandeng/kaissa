@@ -20,7 +20,18 @@
     key?.startsWith('t:') ? find('tours', key.slice(2))?.name : '';
   const today = model.date;
   const modes = ['会奖专票团', '旅游团'];
-  const tourStates = ['草稿', '待执行', '执行中', '待结算', '已结算'];
+  const tourStates = ['草稿', '待执行', '执行中', '待结算', '已结算', '已取消'];
+  const travelTypes = ['境内游', '出境游', '入境游', '港澳台'];
+  const contractRoles = ['项目负责人、销售、计调、财务', '项目负责人、销售、财务', '项目负责人、财务'];
+  const accessField = row => select('合同附件可见岗位', 'contractAccess', contractRoles, row.contractAccess || contractRoles[0]);
+  const tourAccess = tour => tour.contractAccess || find('subs', tour.sub)?.contractAccess ||
+    find('projects', tour.project)?.contractAccess || contractRoles[0];
+  const tourAttachmentFields = tour => field('合同附件', 'contractFile', '', 'file') +
+    accessField({ contractAccess: tourAccess(tour) });
+  const tourAttachment = (tour, data) => ({
+    contractFile: fileName(data, 'contractFile', tour.contractFile),
+    contractAccess: data.get('contractAccess') || tourAccess(tour)
+  });
   const listPages = ['projects', 'tours'];
   const tabKey = 'caesar-mice-search-' + page;
   const moneyInput = amount => amount / 100;
@@ -224,11 +235,11 @@
     const href = url('project', { id: row.id });
     const details = link('详情', href);
     const tools = row.state === '草稿' ? button('编辑', 'project-edit', row.id) : row.state === '进行中' ?
-      rowMore(row.id, [['编辑项目资料', 'profile'], ['新增项目公共费用', 'cost']], 'data-project-quick') : '';
+      rowMore(row.id, [['编辑项目资料', 'profile'], ['新增项目公共成本', 'cost']], 'data-project-quick') : '';
     return { status: row.state, href, cells: [
-      link(row.name, href) + small(row.id), safe(row.customer) + small(customerType(row.customer)), safe(row.category), money(row.amount),
+      link(row.name, href) + small(row.id + ' · ' + (row.travelType || '境内游')), safe(row.customer) + small(customerType(row.customer)), safe(row.category), money(row.amount),
       money(model.sum(subs)), money(model.projectAvailable(state, row)),
-      subs.length + ' 个子项目' + '<span class="mi-subline">' + (count ? link(countLabel, url('tours', { project: row.id })) : countLabel) + '</span>',
+      subs.length + ' 个执行项目' + '<span class="mi-subline">' + (count ? link(countLabel, url('tours', { project: row.id })) : countLabel) + '</span>',
       safe(row.owner), tag(row.state), details + tools,
     ] };
   }
@@ -264,7 +275,7 @@
   }
 
   function tourTable(rows, list = false, source = '', viewSub = '') {
-    const columns = ['单团', source ? '客户' : '客户／归属', '日期／地点', '含税应收', '含税成本', '计调', '团组状态', '操作'];
+    const columns = [...(list ? ['选择'] : []), '单团', source ? '客户' : '客户／归属', '日期／地点', '含税应收', '含税成本', '计调', '团组状态', '操作'];
     return table(columns, rows.map(row => {
       const href = url('tour', {
         id: row.id, ...(source ? { from: source } : {}), ...(source === 'project' ? { viewSub } : {}),
@@ -273,18 +284,19 @@
       const sub = find('subs', row.sub);
       const affiliation = project && sub ? project.name + ' › ' + sub.name : '直接单团';
       return { status: row.state, href, cells: [
-        link(row.name, href) + small(row.id), safe(row.customer) + (source ? '' : small(affiliation)),
+        ...(list ? [row.state === '已取消' ? '—' : checkbox(row.id, row.name)] : []),
+        link(row.name, href) + small(row.id + ' · ' + (row.travelType || '境内游')), safe(row.customer) + (source ? '' : small(affiliation)),
         safe(row.date) + small(row.place), money(row.revenue), money(effectiveResults(row).cost), safe(row.runner),
-        tag(row.state) + small(overdue(row).join(' · ')), link('详情', href) + (source === 'project' ? '' : tourMore(row)),
+        tag(row.state) + small(overdue(row).join(' · ')), link('详情', href) + (source === 'project' ? (!['已结算','已取消'].includes(row.state) ? button('取消单团','cancel-tour',row.id) : '') : tourMore(row)),
       ] };
     }), { list, sticky: true });
   }
 
-  const subOptions = project => [['', '全部子项目'], ...model.projectSubs(state, project).map(row => [row.id, row.name])];
+  const subOptions = project => [['', '全部执行项目'], ...model.projectSubs(state, project).map(row => [row.id, row.name])];
 
   function tourMore(tour) {
-    if (tour.state === '已结算') return '';
-    const quick = [['补录成本', 'cost'], ['维护执行', 'execution'], ['添加协作人员', 'person']];
+    if (['已结算','已取消'].includes(tour.state)) return '';
+    const quick = [ ['维护执行', 'execution'], ['添加协作人员', 'person']];
     if (tour.state === '草稿') {
       quick.unshift(['编辑草稿', 'draft'], ['补录合同与应收', 'contract']);
       quick.push(['确认建团', 'confirm']);
@@ -296,12 +308,38 @@
     '<input type="search" name="q" placeholder="团号、团名、客户或地点" aria-label="单团关键词" value="' + safe(filters.q) + '">' +
     choice('affiliation', [['', '全部归属'], ['project', '项目团'], ['direct', '直接单团']], filters.affiliation, '团组归属') +
     choice('project', [['', '全部项目'], ...state.projects.map(row => [row.id, row.name])], filters.project, '所属项目') +
-    choice('sub', subOptions(filters.project), filters.sub, '所属子项目') +
+    choice('sub', subOptions(filters.project), filters.sub, '所属执行项目') +
     choice('mode', [['', '做团模式'], ...modes], filters.mode, '做团模式') + choice('owner', [['', '计调'], ...state.config.people], filters.owner, '计调') +
     choice('task', [['', '超期事项'], '结算超期', '回款超期'], filters.task, '超期事项') +
     dateRange('执行开始日期范围起', '执行结束日期范围止'),
-    secondary('导出', 'export', 'tours') + primary('新建单团', 'tour-draft'),
+    secondary('合并确认单','confirmation') + secondary('导出', 'export', 'tours') + primary('新建单团', 'tour-draft'),
     ['全部', ...tourStates], filters.tab || '全部', tourTable(tourRows(), true));
+
+  acts['cancel-tour'] = id => {
+    const tour = find('tours', id);
+    if (page !== 'project' || !tour || tour.project !== record().id || ['已结算','已取消'].includes(tour.state)) return;
+    drawer('取消单团', summary([['单团',safe(tour.name)],['团号',safe(id)],['释放预算',money(model.use(tour))]]) +
+      textArea('取消依据','reason','客户已确认取消'), data => {
+      if (model.activePayments(state,tour).length || model.recognized(state,tour) || model.invoiced(state,tour)) return '该团已有付款申请、实收或发票，请先核对原单。';
+      tour.state='已取消';tour.cancelReason=data.get('reason');log(tour,'取消单团 · '+tour.cancelReason);
+      log(record(),'取消单团 '+id+' · '+tour.cancelReason);commit('单团已取消');
+    },'确认取消');
+  };
+  acts.confirmation = () => {
+    const rows=selectedTours('', '合并确认');
+    if (!rows.length) return;
+    const customer=rows[0].customer;
+    if(rows.some(t=>t.customer!==customer || t.state==='已取消'))return notify('请勾选同一客户的有效单团');
+    const total=model.sum(rows,'revenue');
+    const details=rows.map(t=>[t.id,t.name,t.date,t.place,t.guests+' 人',t.revenue==null?'待定':currency.format(t.revenue/100)]);
+    const title=rows.some(t=>t.revenue==null)?'已定金额合计':'合计';
+    drawer('客户确认单',summary([['客户',safe(customer)],[title,money(total)]])+
+      table(['订单号','单团','日期','地点','人数','金额'],details.map(r=>r.map(safe))),()=>{
+      const id='QR'+Date.now(),content=[customer,...details.map(r=>r.join('　')),title+' '+currency.format(total/100)].join('\n');
+      window.CaesarCenterFiles.pdf({name:'会奖客户确认单',id,notice:today(),effective:today(),status:'待客户确认',summary:customer,content},'会奖客户确认单').catch(()=>notify('文件未生成，请重试'));
+      closeDrawer();
+    },'下载确认单 PDF');
+  };
 
   function metrics(tour) {
     const result = effectiveResults(tour);
@@ -322,15 +360,15 @@
 
   function publicCostSection(owner, title, editable) {
     const rows = owner.publicCosts || [];
-    const columns = ['费用名称', '供应商／收款方', '发生日期', '含税金额', '税率', '不含税金额', '票据'];
+    const columns = ['成本名称', '供应商／收款方', '发生日期', '含税金额', '税率', '不含税金额', '票据'];
     if (editable) columns.push('操作');
     const body = table(columns, rows.map(row => [safe(row.name) + small(row.note), safe(row.supplier || '—'), safe(row.date),
       money(row.amount), safe(row.rate + '%'), money(model.taxCost(row.amount, row.rate)), safe(row.invoice || '待补'),
       ...(editable ? [button('编辑', 'public-cost-edit', row.id) + button('删除', 'public-cost-delete', row.id)] : [])]),
-    { sticky: editable, empty: '暂无公共费用' });
+    { sticky: editable, empty: '暂无公共成本' });
     const totals = rows.length ? '<div class="mi-editor-band"><span>含税合计 ' + money(model.sum(rows)) +
       '</span><span>不含税合计 ' + money(model.costBeforeTax(rows)) + '</span></div>' : '';
-    return section(title, body + totals, editable ? secondary('新增公共费用', 'public-cost-edit') : '', 'mi-public-costs');
+    return section(title, body + totals, editable ? secondary('新增公共成本', 'public-cost-edit') : '', 'mi-public-costs');
   }
 
   const roster = record => table(['人员', '岗位', '负责事项', '操作'], record.people.map((row, i) =>
@@ -345,7 +383,7 @@
   }
 
   function projectSubprojects(project, subs, selected) {
-    return table(['子项目', '销售负责人', '合同额度', '已使用额度', '可用额度', '下辖单团', '操作'], subs.map(sub => {
+    return table(['执行项目', '销售负责人', '合同额度', '已使用额度', '可用额度', '下辖单团', '操作'], subs.map(sub => {
       const available = model.remaining(state, sub);
       const navigation = url('subproject', { id: sub.id });
       const active = sub.id === selected?.id;
@@ -353,9 +391,9 @@
         '" aria-pressed="' + active + '" aria-controls="mi-project-tours">' + safe(sub.name) + '</button>';
       return { subproject: sub.id, selected: active, cells: [
         pick + small(sub.id), safe(sub.sales), money(sub.amount), money(sub.amount - available),
-        money(available), model.subTours(state, sub.id).length + ' 个团', link('子项目详情', navigation),
+        money(available), model.subTours(state, sub.id).length + ' 个团', link('执行项目详情', navigation),
       ] };
-    }), { sticky: true, empty: project.state === '草稿' ? '项目立项后可新建子项目' : '暂无子项目' });
+    }), { sticky: true, empty: project.state === '草稿' ? '项目立项后可新建执行项目' : '暂无执行项目' });
   }
 
   function projectTourList(tours, selected) {
@@ -392,18 +430,18 @@
     const flow = row.state === '草稿' ? primary('确认立项', 'project-state', '进行中') :
       row.state === '进行中' ? secondary('结束项目', 'project-state', '已结束') : '';
     return '<div class="mi-page">' + workbar(row.name, url('projects'), edit + flow, row.state) +
-      section('合同与额度', projectOverview([
+      section('合同与项目预算', projectOverview([
         ['项目编号', safe(row.id)], ['客户', safe(row.customer) + small(customerType(row.customer))],
         ['项目分类', safe(row.category)], ['负责人', safe(row.owner)],
         ['合同期限', safe(row.start + ' 至 ' + row.end), 'wide'], ['默认做团模式', safe(row.mode)],
-        ['开票税率', safe(row.rate + '%')], ['框架协议', safe(row.contract || '待补') + small(row.file), 'full'],
+        ['开票税率', safe(row.rate + '%')], ['框架协议', safe(row.contract || '待补') + small(row.file) + small('附件可见 · '+(row.contractAccess||contractRoles[0])), 'full'],
       ], [
-        ['合同含税总价', money(row.amount)], ['已分配额度', money(model.sum(subs))], ['剩余可分配', money(model.projectAvailable(state, row))],
+        ['项目预算（含税合同总价）', money(row.amount)], ['已分配额度', money(model.sum(subs))], ['剩余可分配', money(model.projectAvailable(state, row))],
         ['已结算应收', money(model.sum(tours.filter(tour => tour.state === '已结算'), 'revenue'))], ...projectMetrics(tours, publicCosts, row.mode),
       ])) +
-      section('子项目与单团', projectSubprojects(row, subs, selected) + projectTourList(tours, selected),
-        row.state === '进行中' ? secondary('调整分配', 'budget-move', row.id) + primary('新建子项目', 'sub-edit', row.id) : '') +
-      publicCostSection(row, '项目公共费用', row.state === '进行中') +
+      section('执行项目与单团', projectSubprojects(row, subs, selected) + projectTourList(tours, selected),
+        row.state === '进行中' ? secondary('调整分配', 'budget-move', row.id) + primary('新建执行项目', 'sub-edit', row.id) : '') +
+      publicCostSection(row, '项目公共成本', row.state === '进行中') +
       section('收款池', summary([['确认到账', money(received)], ['已认款', money(received - model.poolBalance(state, scopeKey))], ['可用余额', money(model.poolBalance(state, scopeKey))]]) +
         receiptTable(state.receipts.filter(item => item.scope === scopeKey)) + note('评审口径：预收款按项目归集，财务确认到账后可分配到团。'),
         primary('新增收款', 'receipt-edit', scopeKey)) +
@@ -419,21 +457,21 @@
       project.state === '进行中' ? secondary('编辑', 'sub-edit', project.id + '/' + sub.id) +
         primary('创建单团', 'tour-draft') : '') +
       section('合同与执行安排', projectOverview([
-        ['子项目编号', safe(sub.id)], ['所属项目', link(project.name, url('project', { id: project.id, sub: sub.id })), 'wide'],
+        ['执行项目编号', safe(sub.id)], ['所属项目', link(project.name, url('project', { id: project.id, sub: sub.id })), 'wide'],
         ['销售负责人', safe(sub.sales)], ['指定计调', safe(sub.runner)],
         ['收款计划', safe((sub.deposit ? sub.deposit + '% 定金' : '—') + (sub.due ? ' · 尾款 ' + sub.due : '')), 'wide'],
-        ['单团限额', money(sub.limit)], ['子合同／PO', safe(sub.contract || '—') + small(sub.file), 'full'],
+        ['单团预算上限', money(sub.limit)], ['子合同／PO', safe(sub.contract || '—') + small(sub.file) + small('附件可见 · '+(sub.contractAccess||contractRoles[0])), 'full'],
       ], [
-        ['子项目合同额度', money(sub.amount)], ['已建团占用', money(sub.amount - model.remaining(state, sub))],
+        ['执行项目预算', money(sub.amount)], ['已建团占用', money(sub.amount - model.remaining(state, sub))],
         ['可用额度', money(model.remaining(state, sub))],
-        ['有效团含税应收', money(model.sum(tours.filter(tour => tour.state !== '草稿'), 'revenue'))],
+        ['有效团含税应收', money(model.sum(tours.filter(tour => !['草稿','已取消'].includes(tour.state)), 'revenue'))],
         ...projectMetrics(tours, sub.publicCosts || [], project.mode),
       ])) +
       section('单团订单', tourTable(tours, false, sub.id)) +
-      publicCostSection(sub, '子项目公共费用', project.state === '进行中') +
+      publicCostSection(sub, '执行项目公共成本', project.state === '进行中') +
       section('收款与认款', summary([['项目池可用余额', money(model.poolBalance(state, 'p:' + project.id))],
-        ['本子项目已认款', money(tours.reduce((total, tour) => total + model.recognized(state, tour), 0))],
-        ['本子项目待认款', money(tours.filter(tour => tour.requested).reduce((total, tour) => total + model.due(state, tour), 0))]])) +
+        ['本执行项目已认款', money(tours.reduce((total, tour) => total + model.recognized(state, tour), 0))],
+        ['本执行项目待认款', money(tours.filter(tour => tour.requested).reduce((total, tour) => total + model.due(state, tour), 0))]])) +
       section('操作记录', history(sub.logs)) + '</div>';
   };
 
@@ -477,8 +515,8 @@
     const paid = confirmed.reduce((total, item) => total + model.paid(state, tour, item.id), 0);
     const sub = find('subs', tour.sub);
     const waiting = tour.state === '待结算';
-    const tools = tour.state === '已结算' && !tour.requested ? primary('我要收款', 'request-money') : '';
-    return section('业务结算', summary([['单团限额', money(tour.limit)], ['结算含税应收', money(latest?.revenue ?? tour.revenue)],
+    const tools = waiting && tour.revenue<=tour.limit ? primary('确认结算','settle') : tour.state === '已结算' && !tour.requested ? primary('我要收款', 'request-money') : '';
+    return section('团期结算', summary([['单团预算', money(tour.limit)], ['结算含税应收', money(latest?.revenue ?? tour.revenue)],
       ['已付款成本', money(paid)], ['已确认未付款成本', money(Math.max(0, model.sum(confirmed) - paid))],
       ['尚待确认成本', money(model.sum(tour.costs.filter(cost => !cost.confirmed && model.isExpense(cost))))],
       [latest ? '结算已释放额度' : '预计可释放额度', sub ? money(Math.max(0, tour.limit - (latest?.revenue ?? tour.revenue))) : '—']]) +
@@ -495,7 +533,7 @@
     const allocations = state.allocations.filter(row => row.tour === tour.id);
     const invoices = state.invoices.filter(row => row.rows.some(line => line.tour === tour.id));
     const toolbar = secondary('新增收款', 'receipt-edit', scopeKey) +
-      (tour.requested && model.due(state, tour) > 0 ? secondary('认款', 'recognize', tour.id) : '') +
+      ((tour.requested||tour.project&&tour.state!=='草稿') && model.due(state, tour) > 0 ? secondary(tour.project?'预收转实收':'认款', 'recognize', tour.id) : '') +
       (model.availableToInvoice(state, tour) > 0 ? primary('申请开票', 'invoice-edit', tour.id) : '');
     return section('收款与开票', summary([['确认应收', money(tour.revenue)], ['已认款', money(model.recognized(state, tour))],
       ['待认款', money(model.due(state, tour))], [tour.project ? '项目池可用' : '本团可用到账', money(model.poolBalance(state, scopeKey))],
@@ -525,18 +563,20 @@
     if (!tour) return missing('tours');
     const project = find('projects', tour.project);
     const sub = find('subs', tour.sub);
-    const step = { 草稿: ['确认建团', '待执行'], 待执行: ['开始执行', '执行中'], 执行中: ['确认完成', '待结算'], 待结算: ['结算', '已结算'] }[tour.state];
+    if(tour.state==='已取消')return '<div class="mi-page">'+workbar(tour.name,tourBack(tour),'',tour.state)+
+      section('取消记录',summary([['团号',safe(tour.id)],['取消依据',safe(tour.cancelReason)]])+history(tour.logs))+'</div>';
+    const step = { 草稿: ['确认建团', '待执行'], 待执行: ['开始执行', '执行中'], 执行中: ['确认完成', '待结算'], 待结算: null }[tour.state];
     const overLimit = tour.state === '待结算' && tour.revenue > tour.limit;
     const controls = (tour.state === '草稿' ? secondary('编辑草稿', 'tour-draft', tour.id) : '') +
       (overLimit ? primary('调整限额', 'limit-edit') : step ? primary(step[0], step[1] === '已结算' ? 'settle' : 'tour-state', step[1]) : '');
-    const sections = [['概览', 'overview'], ['执行', 'execution'], ['成本', 'costs'], ['付款', 'payment'], ['结算', 'settlement'], ['款票', 'billing'], ['人员与记录', 'people']];
+    const sections = [['概览', 'overview'], ['执行', 'execution'], ['团期结算', 'settlement'], ['人员与记录', 'people']];
     const rosterControls = secondary('添加人员', 'person-edit');
     const tourInformation = summary([
-      ['团号', safe(tour.id)], ['客户', safe(tour.customer) + small(customerType(tour.customer))],
+      ['团号', safe(tour.id)], ['旅游类型',safe(tour.travelType||'境内游')], ['客户名单',safe(tour.guestList||'—').replaceAll('\n','、'),'full'], ['客户', safe(tour.customer) + small(customerType(tour.customer))],
       ['销售／计调', safe(tour.sales + '／' + tour.runner), 'wide'],
       ...(project && sub ? [['所属项目', link(project.name, url('project', { id: project.id, sub: sub.id })), 'wide'],
-        ['所属子项目', link(sub.name, url('subproject', { id: sub.id }))]] : [['团组归属', '直接单团', 'wide']]),
-      ['做团模式', safe(tour.mode)], ['含税应收', money(tour.revenue)], ['单团限额', money(tour.limit)],
+        ['所属执行项目', link(sub.name, url('subproject', { id: sub.id }))]] : [['团组归属', '直接单团', 'wide']]),
+      ['做团模式', safe(tour.mode)], ['含税应收', money(tour.revenue)], ['单团预算', money(tour.limit)],
     ], 'mi-detail-information');
     const overview = '<div class="mi-detail-overview">' + tourInformation +
       '<div class="mi-overview-table"><h3>' + (tour.state === '已结算' ? '按当前业务结算' : '预计毛利') + '</h3>' +
@@ -547,13 +587,14 @@
       section('执行安排', summary([
         ['计划日期', safe(tour.date)], ['实际完成', safe(tour.finished || '—')], ['地点', safe(tour.place)], ['人数', safe(tour.guests)],
         ['收款到期日', safe(tour.due || '—')], ['准单资料', safe(tour.document || '待补')],
-        ['合同依据', safe(tour.contract || '待补'), 'wide'], ['执行安排', safe(tour.execution || '—'), 'full'],
+        ['合同依据', safe(tour.contract || '待补') + small(tour.contractFile) + small('附件可见 · ' + tourAccess(tour)), 'wide'], ['执行安排', safe(tour.execution || '—'), 'full'],
       ], 'mi-detail-information') +
         (overdue(tour).length ? note(safe(overdue(tour).join('、')) + ' · 经办 ' + safe(tour.sales + '、' + tour.runner) + ' · 部门经理 ' + safe(find('projects', tour.project)?.owner || '周岚')) : ''),
         tour.state === '已结算' ? '' : secondary('维护执行', 'execution-edit'), 'mi-execution') +
+      '<div class="mi-settlement-area">'+settlementPanel(tour)+
       section('成本明细', costTable(tour), (tour.state === '已结算' ? secondary('新增变更成本', 'cost-change') : primary('新增成本', 'cost-edit')) +
         (tour.state !== '草稿' ? secondary('申请付款', 'payment-edit') : ''), 'mi-costs') +
-      section('付款申请', paymentTable(tour), '', 'mi-payment') + settlementPanel(tour) + billingPanel(tour) +
+      section('付款申请', paymentTable(tour), '', 'mi-payment') + billingPanel(tour) + '</div>' +
       section('项目组人员', roster(tour), rosterControls, 'mi-people') + section('操作记录', history(tour.logs)) + '</div>';
   };
 
@@ -576,13 +617,13 @@
     const availableProjects = state.projects.filter(row => row.state === '进行中' || row.id === previous?.project);
     let project = model.find(availableProjects, locked?.project || (previous ? previous.project : selection.project));
     let sub = model.find(model.projectSubs(state, project?.id), locked?.id || (previous ? previous.sub : selection.sub));
-    if (locked && !project) return notify('所属项目已结束，当前子项目无法新建单团。');
+    if (locked && !project) return notify('所属项目已结束，当前执行项目无法新建单团。');
     let affiliation = project || (!previous && selection.affiliation === 'project') ? 'project' : 'direct';
     const row = previous || newTour(project, sub);
 
     const scopeFields = () => affiliation === 'project' ? select('所属项目', 'project',
       [['', '请选择项目'], ...availableProjects.map(item => [item.id, item.name])], project?.id || '') +
-      select('所属子项目', 'sub', [['', '请选择子项目'], ...model.projectSubs(state, project?.id).map(item => [item.id, item.name])], sub?.id || '') : '';
+      select('所属执行项目', 'sub', [['', '请选择执行项目'], ...model.projectSubs(state, project?.id).map(item => [item.id, item.name])], sub?.id || '') : '';
 
     const scope = locked ? note('所属项目 · ' + safe(project.name + ' / ' + locked.name)) :
       formGrid(select('建团归属', 'affiliation', [['direct', '直接单团'], ['project', '项目单团']], affiliation) +
@@ -590,16 +631,18 @@
     const fields = formGrid(field('单团名称', 'name', row.name) +
       inputList('客户', 'customer', row.customer, state.config.customers.map(item => item.name)) +
       select('项目分类', 'category', state.config.categories, row.category) +
+      select('旅游类型', 'travelType', travelTypes, row.travelType || '境内游') +
+      textArea('客户名单（每行一人）','guestList',row.guestList || '') +
       field('日期', 'date', row.date, 'date') + field('地点', 'place', row.place) +
       field('人数', 'guests', row.guests, 'number') + select('负责计调', 'runner', state.config.people, row.runner));
 
     drawer(previous ? '编辑单团草稿' : '新建单团', scope + '<div class="mi-draft-fields">' + fields + '</div>', data => {
-      if (affiliation === 'project' && !sub) return '请选择本团所属的子项目。';
+      if (affiliation === 'project' && !sub) return '请选择本团所属的执行项目。';
       const defaults = newTour(project, sub);
       const sameScope = project?.id === (previous?.project || undefined) && sub?.id === (previous?.sub || undefined);
       const inherited = sameScope ? {} : { project: defaults.project, sub: defaults.sub, contract: defaults.contract,
         mode: defaults.mode, rate: defaults.rate, limit: defaults.limit, sales: defaults.sales, due: defaults.due };
-      const tour = { ...row, ...inherited, name: data.get('name').trim() || defaults.name,
+      const tour = { ...row, ...inherited, travelType:data.get('travelType'), guestList:data.get('guestList').trim(), name: data.get('name').trim() || defaults.name,
         customer: project?.customer || data.get('customer').trim() || defaults.customer, category: data.get('category'),
         date: data.get('date') || row.date, place: data.get('place').trim() || row.place,
         guests: Math.max(0, Math.trunc(Number(data.get('guests')))) || row.guests,
@@ -691,9 +734,9 @@
   function projectProfile(row) {
     drawer('编辑项目资料', '<p class="mi-note mi-drawer-context">' + safe(row.id + ' · ' + row.customer) + '</p>' +
       formGrid(field('项目名称', 'name', row.name) + select('总负责人', 'owner', state.config.people, row.owner) +
-        field('协议附件', 'file', '', 'file')) + small(row.file), data => {
+        field('协议附件', 'file', '', 'file') + accessField(row)) + small(row.file), data => {
       const updated = { ...row, name: data.get('name').trim() || row.name, owner: data.get('owner') || row.owner,
-        file: fileName(data, 'file', row.file) };
+        contractAccess:data.get('contractAccess'), file: fileName(data, 'file', row.file) };
       saveProject(updated, row, '更新项目资料 · ' + updated.name + ' · 负责人 ' + updated.owner);
     });
   }
@@ -708,9 +751,9 @@
     const fields = formGrid(field('项目名称', 'name', draft.name) + inputList('签约客户', 'customer', draft.customer, state.config.customers.map(row => row.name)) +
       select('项目分类', 'category', state.config.categories, draft.category) + select('总负责人', 'owner', state.config.people, draft.owner) +
       select('做团模式', 'mode', modes, draft.mode) + select('开票税率（%）', 'rate', state.config.taxRates, draft.rate) +
-      field('合同含税总价（元）', 'total', moneyInput(draft.amount), 'number') + field('合同开始日期', 'start', draft.start, 'date') +
+      field('项目预算 / 合同含税总价（元）', 'total', moneyInput(draft.amount), 'number') + field('合同开始日期', 'start', draft.start, 'date') +
       field('合同结束日期', 'end', draft.end, 'date') + inputList('框架协议／已审合同', 'contract', draft.contract, state.contracts.map(row => row.name)) +
-      field('协议附件', 'file', '', 'file') + (draftFromList ? '' : select('保存状态', 'state', ['草稿', '进行中'], existing?.state || '进行中')));
+      field('协议附件', 'file', '', 'file') + accessField(draft) + (draftFromList ? '' : select('保存状态', 'state', ['草稿', '进行中'], existing?.state || '进行中')));
     drawer(existing ? '编辑会奖项目' : '新建会奖项目', fields + small(draft.file), data => {
       const total = amount(data, 'total') || draft.amount;
       if (total < model.sum(model.projectSubs(state, id))) return '新合同总价低于已分配额度，请先核对分配。';
@@ -719,7 +762,7 @@
       if (start > end) return '合同结束日期应在开始日期之后。';
       const row = { ...draft, name: data.get('name') || draft.name, customer: data.get('customer') || draft.customer,
         category: data.get('category'), owner: data.get('owner'), mode: data.get('mode'), rate: Number(data.get('rate')), amount: total, start, end,
-        contract: data.get('contract') || draft.contract, file: fileName(data, 'file', draft.file),
+        contract: data.get('contract') || draft.contract, contractAccess:data.get('contractAccess'), file: fileName(data, 'file', draft.file),
         state: draftFromList || existing?.state === '进行中' ? existing.state : data.get('state') };
       const description = existing ? '项目资料已更新，合同总价 ' + currency.format(existing.amount / 100) + ' → ' + currency.format(row.amount / 100) : '建立项目';
       saveProject(row, existing, description);
@@ -729,8 +772,8 @@
 
   acts['project-state'] = next => {
     const project = record();
-    const inProgress = state.tours.filter(row => row.project === project.id && row.state !== '已结算' && row.state !== '草稿').length;
-    const body = next === '已结束' ? '项目结束后暂停新增子项目与单团，已有关联团仍可办理。' + (inProgress ? '当前有 ' + inProgress + ' 个团尚未结算。' : '') : '立项后可建立子项目并分配额度。';
+    const inProgress = state.tours.filter(row => row.project === project.id && !['已结算','草稿','已取消'].includes(row.state)).length;
+    const body = next === '已结束' ? '项目结束后暂停新增执行项目与单团，已有关联团仍可办理。' + (inProgress ? '当前有 ' + inProgress + ' 个团尚未结算。' : '') : '立项后可建立执行项目并分配额度。';
     ok(next === '已结束' ? '结束项目' : '确认立项', note(body), () => {
       project.state = next;
       log(project, next, '项目总负责人');
@@ -745,23 +788,23 @@
     const spare = model.projectAvailable(state, project, subId);
     const draft = existing || { project: projectId, name: '会务执行组', amount: Math.min(Math.max(0, spare), model.cents(100000)),
       limit: model.cents(35000), sales: '王宁', runner: '李晴、赵敏', contract: '', file: '', deposit: 0, due: '', logs: [] };
-    drawer(existing ? '编辑子项目' : '新建子项目', formGrid(field('子项目名称', 'name', draft.name) +
-      field('含税合同额度（元）', 'total', moneyInput(draft.amount), 'number') + field('单团限额（元）', 'limit', moneyInput(draft.limit), 'number') +
+    drawer(existing ? '编辑执行项目' : '新建执行项目', formGrid(field('执行项目名称', 'name', draft.name) +
+      field('执行项目预算（元）', 'total', moneyInput(draft.amount), 'number') + field('单团预算（元）', 'limit', moneyInput(draft.limit), 'number') +
       select('销售负责人', 'sales', state.config.people, draft.sales) + field('指定计调（多人可用顿号分隔）', 'runner', draft.runner) +
-      field('子合同或采购订单', 'contract', draft.contract) + field('合同附件', 'file', '', 'file') +
+      field('子合同或采购订单', 'contract', draft.contract) + field('合同附件', 'file', '', 'file') + accessField(draft) +
       field('定金比例（%，可选）', 'deposit', draft.deposit, 'number') + field('尾款日期（可选）', 'due', draft.due, 'date')) +
       note('项目本次可分配 ' + money(spare)), data => {
       const total = data.get('total') === '' ? draft.amount : amount(data, 'total');
       const spent = existing ? existing.amount - model.remaining(state, existing) : 0;
       if (project.state !== '进行中' || total > spare || total < spent || total < 0) return '可分配额度不足或新额度低于已使用金额。请由项目总负责人调整。';
       const next = { ...draft, amount: total, name: data.get('name') || draft.name, limit: Math.max(0, amount(data, 'limit')),
-        sales: data.get('sales'), runner: data.get('runner') || draft.runner, contract: data.get('contract'), file: fileName(data, 'file', draft.file),
+        sales: data.get('sales'), runner: data.get('runner') || draft.runner, contract: data.get('contract'), contractAccess:data.get('contractAccess'), file: fileName(data, 'file', draft.file),
         deposit: Math.min(100, Math.max(0, Number(data.get('deposit')))), due: data.get('due') };
       if (existing) Object.assign(existing, next);
       else { next.id = model.nextId(state, 'ZX'); state.subs.push(next); }
-      log(existing || next, '保存子项目合同和额度', '销售负责人');
+      log(existing || next, '保存执行项目合同和额度', '销售负责人');
       log(project, (existing ? '调整 ' : '建立 ') + next.name + '，分配 ' + currency.format(total / 100), '项目总负责人');
-      commit('子项目已保存', url('subproject', { id: (existing || next).id }));
+      commit('执行项目已保存', url('subproject', { id: (existing || next).id }));
       return '';
     });
   };
@@ -769,19 +812,19 @@
   acts['budget-move'] = id => {
     const project = find('projects', id);
     const subs = model.projectSubs(state, id);
-    if (subs.length < 2) return notify('至少有两个子项目时可调整分配。');
-    drawer('调整子项目额度', formGrid(select('调出子项目', 'from', subs.map(row => [row.id, row.name]), subs[0].id) +
-      select('调入子项目', 'to', subs.map(row => [row.id, row.name]), subs[1].id) + field('调整金额（元）', 'amount', 10000, 'number') +
+    if (subs.length < 2) return notify('至少有两个执行项目时可调整分配。');
+    drawer('调整执行项目额度', formGrid(select('调出执行项目', 'from', subs.map(row => [row.id, row.name]), subs[0].id) +
+      select('调入执行项目', 'to', subs.map(row => [row.id, row.name]), subs[1].id) + field('调整金额（元）', 'amount', 10000, 'number') +
       textArea('调整原因', 'reason', '按项目执行安排调整')) +
-      table(['子项目', '当前额度', '可调出额度'], subs.map(row => [safe(row.name), money(row.amount), money(model.remaining(state, row))])), data => {
+      table(['执行项目', '当前额度', '可调出额度'], subs.map(row => [safe(row.name), money(row.amount), money(model.remaining(state, row))])), data => {
       const source = find('subs', data.get('from'));
       const target = find('subs', data.get('to'));
       const value = amount(data, 'amount');
-      if (!source || !target || source === target || value <= 0 || value > model.remaining(state, source)) return '请核对调入、调出子项目及可调出额度。';
+      if (!source || !target || source === target || value <= 0 || value > model.remaining(state, source)) return '请核对调入、调出执行项目及可调出额度。';
       source.amount -= value;
       target.amount += value;
       log(project, source.name + ' → ' + target.name + ' ' + currency.format(value / 100) + ' · ' + data.get('reason'), '项目总负责人');
-      commit('子项目额度已调整');
+      commit('执行项目额度已调整');
       return '';
     }, '确认调整');
   };
@@ -809,7 +852,7 @@
     if (tour.revenue < 0 || tour.limit < 0) return '请核对含税应收和单团限额。';
     if (tour.revenue > tour.limit) return '含税应收超过单团限额，请先调整限额。';
     if (sub && (project?.state !== '进行中' || tour.limit > model.remaining(state, sub, tour.id))) {
-      return '子项目可用额度不足或项目已结束，请核对归属及额度。';
+      return '执行项目可用额度不足或项目已结束，请核对归属及额度。';
     }
     if (!tour.costs.some(model.isExpense)) return '请先补录本团预计成本，再确认建团。';
     return '';
@@ -825,7 +868,7 @@
     }
     const labels = { 待执行: '确认建团', 执行中: '开始执行', 待结算: '确认完成' };
     const body = status === '待结算' ? formGrid(field('实际完成日期', 'finished', today(), 'date')) :
-      note(status === '待执行' ? '确认后，本团进入待执行。' + (tour.sub ? '占用子项目额度 ' + money(tour.limit) + '。' : '') : '开始后可继续维护执行资料和成本。');
+      note(status === '待执行' ? '确认后，本团进入待执行。' + (tour.sub ? '占用执行项目额度 ' + money(tour.limit) + '。' : '') : '开始后可继续维护执行资料和成本。');
     ok(labels[status], context + body, data => {
         tour.state = status;
         if (status === '待结算') tour.finished = data.get('finished') || today();
@@ -859,17 +902,17 @@
     const defaultRevenue = tour.revenue ?? (sub ? Math.min(tour.limit, model.cents(20000)) : model.cents(20000));
     const defaultLimit = sub ? tour.limit : tour.limit || defaultRevenue;
     drawer('补录合同与应收', context + formGrid(
-      inputList('合同依据', 'contract', basis, state.contracts.map(row => row.name)) +
+      inputList('合同依据', 'contract', basis, state.contracts.map(row => row.name)) + tourAttachmentFields(tour) +
       select('做团模式', 'mode', modes, tour.mode) + select('开票税率（%）', 'rate', [...new Set([...state.config.taxRates, tour.rate])], tour.rate) +
       field('单客价（元）', 'price', moneyInput(tour.price || Math.round(defaultRevenue / Math.max(1, tour.guests))), 'number') +
       field('含税应收（元）', 'revenue', moneyInput(defaultRevenue), 'number') +
-      field('单团限额（元）', 'limit', moneyInput(defaultLimit), 'number', sub ? 'readonly' : '') +
+      field('单团预算（元）', 'limit', moneyInput(defaultLimit), 'number', sub ? 'readonly' : '') +
       select('款票经办', 'sales', state.config.people, tour.sales) + field('回款到期日', 'due', tour.due, 'date')) +
-      (sub ? note('子项目可用额度 ' + money(available)) : ''), data => {
+      (sub ? note('执行项目可用额度 ' + money(available)) : ''), data => {
       const revenue = data.get('revenue') === '' ? defaultRevenue : amount(data, 'revenue');
       const limit = sub ? tour.limit : data.get('limit') === '' ? defaultLimit : amount(data, 'limit');
       if (revenue < 0 || limit < 0) return '请核对含税应收和单团限额。';
-      Object.assign(tour, { contract: data.get('contract').trim() || basis, mode: data.get('mode'), rate: Number(data.get('rate')),
+      Object.assign(tour, tourAttachment(tour, data), { contract: data.get('contract').trim() || basis, mode: data.get('mode'), rate: Number(data.get('rate')),
         price: amount(data, 'price'), revenue, limit, sales: data.get('sales'), due: data.get('due') });
       log(tour, '录入合同与含税应收 ' + currency.format(moneyInput(revenue)), '销售');
       commit('合同与应收已保存');
@@ -885,17 +928,25 @@
   acts['revenue-edit'] = () => {
     const tour = record();
     drawer('调整含税应收', formGrid(field('当前含税应收（元）', 'old', moneyInput(tour.revenue), 'number', 'readonly') +
-      field('最新含税应收（元）', 'next', moneyInput(tour.revenue), 'number') + field('合同依据', 'contract', tour.contract) +
+      field('最新含税应收（元）', 'next', moneyInput(tour.revenue), 'number') + field('合同依据', 'contract', tour.contract) + tourAttachmentFields(tour) +
       textArea('调整原因', 'reason', '客户确认金额调整')) + note('该团已认款 ' + money(model.recognized(state, tour)) +
         '，已开票 ' + money(model.invoiced(state, tour)) + '。涉及已认或已开差额时请由财务先核对。'), data => {
       const value = data.get('next') === '' ? tour.revenue : amount(data, 'next');
       if (value < Math.max(model.recognized(state, tour), model.invoiced(state, tour))) return '新应收低于已认款或已开票金额，请先办理财务差额。';
       if (value < 0) return '含税应收不能小于零。';
+      if (tour.state === '已结算' && tour.sub && value>model.remaining(state,find('subs',tour.sub),tour.id))return '调整后超出执行项目剩余预算，请先在项目调整分配。';
       if (tour.state === '已结算' && value > tour.limit) return '已结算团的调整超过限额，请先调整限额。';
       const prev = tour.revenue;
-      if (prev === value) return closeDrawer();
+      const attachment = tourAttachment(tour, data);
+      const contract = data.get('contract') || tour.contract;
+      const changed = contract !== tour.contract || data.get('contractFile')?.name || attachment.contractAccess !== tourAccess(tour);
+      if (prev === value && !changed) return closeDrawer();
+      Object.assign(tour, attachment, { contract });
+      if (prev === value) {
+        log(tour, '调整合同依据或附件可见岗位', '销售');
+        return commit('合同资料已更新');
+      }
       tour.revenue = value;
-      tour.contract = data.get('contract') || tour.contract;
       if (tour.state === '已结算') saveSettlement(tour, '应收变更 ' + currency.format((value - prev) / 100) + ' · ' + data.get('reason'));
       log(tour, currency.format(prev / 100) + ' → ' + currency.format(value / 100) + ' · ' + data.get('reason'), '销售');
       commit('本团应收已更新');
@@ -908,7 +959,7 @@
     const spare = sub ? model.remaining(state, sub, tour.id) : null;
     drawer('调整单团限额', formGrid(field('本团原限额（元）', 'old', moneyInput(tour.limit), 'number', 'readonly') +
       field('本团新限额（元）', 'next', moneyInput(tour.revenue), 'number') + field('合同依据', 'contract', tour.contract) +
-      textArea('调整理由', 'note', '按客户确认金额调整')) + (sub ? note('本子项目可用于该团的额度 ' + money(spare)) : ''), data => {
+      textArea('调整理由', 'note', '按客户确认金额调整')) + (sub ? note('本执行项目可用于该团的额度 ' + money(spare)) : ''), data => {
       const value = amount(data, 'next');
       if ((sub && value > spare) || value < tour.revenue) return '请核对新限额与可用额度、当前应收的关系。';
       tour.limit = value;
@@ -943,9 +994,9 @@
     const detail = next || previous;
     const format = value => currency.format(moneyInput(value));
     const amounts = previous && next ? format(previous.amount) + ' → ' + format(next.amount) : format(detail.amount);
-    log(updated, action + '公共费用 · ' + detail.name + ' · ' + amounts, isProject ? '项目总负责人' : '销售负责人');
+    log(updated, action + '公共成本 · ' + detail.name + ' · ' + amounts, isProject ? '项目总负责人' : '销售负责人');
     nextState[collection] = state[collection].map(row => row.id === owner.id ? updated : row);
-    commit(next ? '公共费用已保存' : '公共费用已删除', '', nextState);
+    commit(next ? '公共成本已保存' : '公共成本已删除', '', nextState);
   }
 
   function publicCostEdit(owner, id) {
@@ -955,12 +1006,12 @@
     const rates = state.config.taxRates;
     const row = previous || { name: project === owner ? '年度报名系统服务费' : '系列活动主视觉制作费',
       supplier: '华北会务服务中心', date: today(), amount: model.cents(1060), rate: rates.includes(6) ? 6 : rates[0], invoice: '', note: '' };
-    drawer(previous ? '编辑公共费用' : '新增公共费用',
-      note('费用归属 · ' + safe((project === owner ? '' : project.name + ' / ') + owner.name)) +
-      formGrid(field('费用名称', 'name', row.name) + inputList('供应商／收款方', 'supplier', row.supplier, state.config.suppliers) +
+    drawer(previous ? '编辑公共成本' : '新增公共成本',
+      note('成本归属 · ' + safe((project === owner ? '' : project.name + ' / ') + owner.name)) +
+      formGrid(field('成本名称', 'name', row.name) + inputList('供应商／收款方', 'supplier', row.supplier, state.config.suppliers) +
         field('发生日期', 'date', row.date, 'date') + field('含税金额（元）', 'gross', moneyInput(row.amount), 'number', 'min="0"') +
-        select('费用税率（%）', 'rate', [...new Set([...rates, row.rate])], row.rate) +
-        field('票据（可后补）', 'invoice', '', 'file') + textArea('费用说明', 'note', row.note)) +
+        select('成本税率（%）', 'rate', [...new Set([...rates, row.rate])], row.rate) +
+        field('票据（可后补）', 'invoice', '', 'file') + textArea('成本说明', 'note', row.note)) +
       small(row.invoice) + '<div class="mi-editor-band"><span>不含税金额 <output data-public-net>' +
         money(model.taxCost(row.amount, row.rate)) + '</output></span></div>', data => {
         const value = data.get('gross') === '' ? row.amount : amount(data, 'gross');
@@ -983,7 +1034,7 @@
     const project = page === 'project' ? owner : find('projects', owner.project);
     const previous = model.find(owner.publicCosts || [], id);
     if (project.state !== '进行中' || !previous) return;
-    ok('删除公共费用', note('确认删除「' + safe(previous.name) + '」？成本和毛利将重新计算。'), () => {
+    ok('删除公共成本', note('确认删除「' + safe(previous.name) + '」？成本和毛利将重新计算。'), () => {
       savePublicCost(owner, previous, null);
     }, '确认删除');
   };
@@ -1116,7 +1167,7 @@
       const lines = rows.map(row => ({ cost: row.id, type: row.type, supplier: row.supplier, amount: amount(data, 'amt-' + row.id),
         method: data.get('method-' + row.id), paid: 0 }));
       if (lines.some(line => line.amount < 0 || line.amount > model.find(rows, line.cost).amount - model.reserved(state, tour, line.cost))) {
-        return '某条费用超过可申请金额，请核对已有申请和实付记录。';
+        return '某条成本超过可申请金额，请核对已有申请和实付记录。';
       }
       const checked = lines.filter(line => line.amount > 0);
       if (!checked.length) return '请至少填写一笔本次付款金额。';
@@ -1399,7 +1450,7 @@
         rows: projectRows().map(row => [row.id, row.name, row.customer, row.category, unit(row.amount), unit(model.sum(model.projectSubs(state, row.id))),
           unit(model.projectAvailable(state, row)), row.state, row.owner, row.people.map(item => item.name + ' ' + item.duty).join('；')]) };
     }
-    return { name: '会奖单团', columns: ['团号', '项目名称', '子项目', '日期', '地点', '名称', '客户', '含税应收', '不含税应收', '含税成本', '不含税成本',
+    return { name: '会奖单团', columns: ['团号', '项目名称', '执行项目', '日期', '地点', '名称', '客户', '含税应收', '不含税应收', '含税成本', '不含税成本',
       '含税毛利额', '不含税毛利额', '含税毛利率', '不含税毛利率', '结算状态', '收款状态', '开票状态', '负责人', '项目组人员', '项目分类'],
       rows: tourRows().map(tour => {
         const metric = effectiveResults(tour);

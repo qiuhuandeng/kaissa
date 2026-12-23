@@ -51,7 +51,7 @@
       receipts: [{ id: 'SK2026001', scope: 'p:HJ2026001', amount: cents(80000), date: '2026-11-28', method: '银行转账', file: '远山科技 11 月转账回单.pdf', state: '已到账', operator: '王宁', note: '' }],
       allocations: [],
       invoices: [],
-      payments: [{ id: 'FK2026001', tour: 'HT2026001', state: '部分已付', date: '2026-12-01', applicant: '李晴', note: '财务已审核，车费等待出纳付款。', files: '费用票据（演示）',
+      payments: [{ id: 'FK2026001', tour: 'HT2026001', state: '部分已付', date: '2026-12-01', applicant: '李晴', note: '财务已审核，车费等待出纳付款。', files: '成本票据（演示）',
         history: [{ date: '2026-12-01', role: '财务', text: '通过，部门经理与总经理同人节点已转知会' }], rows: [
           { cost: 'C01', supplier: hotel.supplier, type: hotel.type, amount: hotel.amount, paid: hotel.amount, method: '银行转账' },
           { cost: 'C02', supplier: car.supplier, type: car.type, amount: car.amount, paid: 0, method: '银行转账' },
@@ -138,7 +138,7 @@
   const find = (rows, id) => rows.find(row => row.id === id);
   const projectSubs = (state, id) => state.subs.filter(sub => sub.project === id);
   const subTours = (state, id) => state.tours.filter(tour => tour.sub === id);
-  const use = tour => tour.state === '草稿' ? 0 : tour.state === '已结算' ? tour.revenue : tour.limit;
+  const use = tour => ['草稿','已取消'].includes(tour.state) ? 0 : tour.state === '已结算' ? tour.revenue : tour.limit;
   const remaining = (state, sub, excluding = '') => sub.amount -
     subTours(state, sub.id).filter(tour => tour.id !== excluding).reduce((total, tour) => total + use(tour), 0);
   const projectAvailable = (state, project, excluding = '') => project.amount -
@@ -162,7 +162,7 @@
   }
 
   function groupResults(tours, publicCosts, mode) {
-    const valid = tours.filter(tour => tour.state !== '草稿').map(effectiveResults);
+    const valid = tours.filter(tour => !['草稿','已取消'].includes(tour.state)).map(effectiveResults);
     const revenue = sum(valid, 'revenue');
     const cost = sum(valid, 'cost') + sum(publicCosts);
     const taxable = valid.length ? valid.every(result => result.net != null) :
@@ -201,7 +201,7 @@
     const seen = new Set();
     for (const row of rows) {
       const tour = find(state.tours, row.tour);
-      if (!tour || !tour.requested || tour.state !== '已结算' || scope(tour) !== scopeKey || seen.has(row.tour) || row.amount > due(state, tour)) {
+      if (!tour || !(tour.requested && tour.state === '已结算' || tour.project && !['草稿','已取消'].includes(tour.state)) || scope(tour) !== scopeKey || seen.has(row.tour) || row.amount > due(state, tour)) {
         return '存在同团重复、超应收或归属不符的认款，请核对';
       }
       seen.add(row.tour);
@@ -222,7 +222,7 @@
     return '';
   }
 
-  global.MiceModel = { seed, load, save, nextId, cents, sum, date, taxCost, find, projectSubs, subTours, remaining, projectAvailable,
+  global.MiceModel = { seed, load, save, nextId, cents, sum, date, taxCost, find, projectSubs, subTours, use, remaining, projectAvailable,
     results, effectiveResults, groupResults, costBeforeTax, isExpense, scope, receivedFor, receiptBalance, poolBalance,
     recognized, due, invoiced, availableToInvoice, activePayments, paid, reserved, allocate };
 })(globalThis);

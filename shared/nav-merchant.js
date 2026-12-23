@@ -43,7 +43,7 @@
   function deferredCharterDestination(url) {
     if (window.caesarAirCharterEnabled) return null;
     const { pathname, searchParams } = url;
-    if (/\/tour\/air-charter(s|-detail)\.html$/.test(pathname)) return new URL("resource-procurement-inventory.html?kind=air", url);
+    if (/\/tour\/air-charter(s|-detail)\.html$/.test(pathname)) return new URL("air-orders.html", url);
     if (pathname.endsWith("/tour/air-order-edit.html") && searchParams.get("type") === "charter" && !searchParams.has("id")) {
       return new URL("air-order-edit.html", url);
     }
@@ -64,12 +64,18 @@
       target.searchParams.set("view", "payment");
       return target;
     }
-    if (url.pathname.endsWith("/tour/supplier-reconciliation.html") && params.get("air") === "1") {
-      const target = new URL("../finance/air-reconciliation.html", url);
-      target.search = url.search;
-      target.searchParams.delete("air");
-      target.searchParams.set("kind", "供应商账单");
+    const path = url.pathname;
+    if (/\/tour\/air-(teams|import|seat-requests)\.html$/.test(path) ||
+        path.endsWith("/tour/resource-procurement-inventory.html") && params.get("kind")==="air" ||
+        path.endsWith("/finance/air-bills.html")) {
+      const target = new URL("../tour/air-orders.html",url);
+      const order = params.get("order") || params.get("team");
+      if (order) target.searchParams.set("order", order);
       return target;
+    }
+    if (path.endsWith("/tour/supplier-reconciliation.html") && params.get("air")==="1" ||
+        path.endsWith("/finance/air-reconciliation.html") && params.has("kind") && !["内部供票","BSP账单"].includes(params.get("kind"))) {
+      return new URL("../finance/air-reconciliation.html",url);
     }
     if (url.pathname.endsWith("/finance/air-settlement.html") && params.get("kind") === "内部供票") {
       const target = new URL("air-reconciliation.html", url);
@@ -258,9 +264,6 @@
           title: "航服业务",
           children: [
             { title: "机票订单", href: "tour/air-orders.html" },
-            { title: "团队供票", href: "tour/air-teams.html" },
-            { title: "机位管理", href: "tour/resource-procurement-inventory.html?kind=air" },
-            { title: "出票核对", href: "tour/air-import.html" },
             { title: "退改处理", href: "tour/air-changes.html" },
           ],
         },
@@ -268,9 +271,8 @@
           title: "结算与对账",
           children: [
             { title: "业务结算", href: "finance/air-settlement.html" },
-            { title: "客户对账", href: "finance/air-bills.html" },
-            { title: "采购对账", href: "finance/air-reconciliation.html" },
-            { title: "内部对账", href: "finance/air-reconciliation.html?kind=内部供票" },
+            { title: "BSP 大账单", href: "finance/air-reconciliation.html" },
+            { title: "内部成本接收", href: "finance/air-reconciliation.html?kind=内部供票" },
           ],
         },
       ],
@@ -510,7 +512,7 @@
           children: [
             { title: "收款与退款", href: "finance/air-funds.html" },
             { title: "付款与预付", href: "finance/air-funds.html?tab=付款办理" },
-            { title: "银行对账", href: "finance/air-reconciliation.html?kind=银行流水" },
+
             { title: "发票管理", tabTitle: "航服票据", href: "finance/finance-invoice.html?business=airclose" },
             { title: "凭证核对", href: "finance/finance-nc.html?business=airclose" },
           ],
@@ -1467,8 +1469,8 @@
     "tour/resource-procurement-inventory.html?kind=air": ["contractNo", "机位"],
     "finance/air-settlement.html": ["id", "业务结算"],
     "finance/air-bills.html": ["id", "客户账单"],
-    "finance/air-reconciliation.html": ["id", "采购对账"],
-    "finance/air-reconciliation.html?kind=内部供票": ["id", "内部对账"],
+    "finance/air-reconciliation.html": ["id", "BSP 大账单"],
+    "finance/air-reconciliation.html?kind=内部供票": ["id", "内部成本接收"],
     "tour/air-customers.html": ["id", "客户条款"],
     "finance/finance-invoice.html?business=airclose": ["id", "航服发票"],
     "sales/orders-detail.html?fromAir=1": ["orderNo", "销售订单"],

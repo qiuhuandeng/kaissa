@@ -1,6 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const C=require('../shared/air-charter-order-model.js'),A=require('../shared/air-charter-model.js'),M=require('../shared/air-orders-model.js');
-test('三类供票共用项目但额度分别限定，引用不改变原项目',()=>{
+test('三类供票共用项目但额度分别限定，引用不改变原项目',t=>{
+ // 固定在原航期销售窗口内，保留历史协议的额度回归。
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-18T10:00:00+08:00')});
  const db=A.seed().projects,before=JSON.stringify(db);
  const external=C.demo();assert.equal(external.bookedSeats,20);assert.equal(external.people.length,12);assert.equal(external.charterSupply.available,20);
  const internal=C.demo('内部团队供票');assert.equal(internal.charterSupply.available,40);assert.equal(internal.people.length,4);assert.equal(M.hasSource(internal),true);

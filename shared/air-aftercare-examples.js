@@ -37,7 +37,7 @@
    s.id='HFJS12-T30';
    B.submitSettlement(db,s,role);
    for(let i=0;i<2;i++)B.review(db,'settlement',s.id,'通过','原供票及名单已核（演示）',role);
-   B.dispatch(db,s,{group:s.group,receiver:s.receiver,currency:s.currency,amount:81000,result:'已送达',note:'原供票已送达（演示）'},role);
+   if(!s.sentVersion)B.dispatch(db,s,{group:s.group,receiver:s.receiver,currency:s.currency,amount:81000,result:'已送达',note:'原供票已送达（演示）'},role);
    db.settlements.push(db.settlements.shift());
  }
  const single=make('HF12-V01',1,1800,1600);

@@ -45,7 +45,7 @@ test('客户接受时固定服务费、成本及报价，订座过期单独重�
   const {a}=fixture();
   assert.deepEqual([a.quoteAccepted.total,a.quoteAccepted.proof,a.quoteAccepted.costBasis,a.quoteAccepted.service],[2000,'微信确认','航司询价',50]);
   assert.throws(()=>M.submit(a,admin),/调价/);
-  assert.throws(()=>M.confirmOrder(a,admin),/待确认/);
+  assert.throws(()=>M.confirmOrder(a,admin),/仅待办理的订单可以确认/);
   const initial=M.copy(a.quoteAccepted);a.issueBy='2000-01-01T18:00';
   assert.ok(M.blockers(a).some(x=>x.includes('最晚出票时间')));
   R.extend(a,initial.issueBy,'航司确认');assert.deepEqual(a.quoteAccepted,initial);
@@ -154,9 +154,9 @@ test('谈妥的委托只确认一次，沿用含服务费总额、确认件和�
   assert.equal(o.history[0].basis,q.proof);
   assert.equal(o.state,'待出票');
   assert.ok(M.blockers(o).some(msg=>msg.includes('票前款项')));
-  assert.throws(()=>M.confirmOrder(o,admin,'第二份'),/仅待确认/);
+  assert.throws(()=>M.confirmOrder(o,admin,'第二份'),/仅待办理的订单可以确认/);
   assert.throws(()=>M.submit(o,admin),/调价/);
-  assert.equal(o.history.filter(x=>x.text==='确认供应及本单报价').length,1);
+  assert.equal(o.history.filter(x=>x.text==='确认订单').length,1);
 });
 test('客户确认件只作客户依据，不能替代缺失的采购依据或客户确认人',()=>{
   const o=retail('AC-RETAIL-2');

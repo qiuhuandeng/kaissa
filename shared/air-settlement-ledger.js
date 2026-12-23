@@ -174,7 +174,15 @@
  }
  function live(ctx,line){
   const o=B.order(ctx.db,line.orderId);
-  return {...line,...payment(ctx,o)};
+  const current=payment(ctx,o);
+  if(!line.ticketRows)return {...line,...current};
+  // 逐批分配订单实付、实收，后续付款也按送审先后补足各批余额。
+  const earlier=ctx.db.settlements.filter(s=>!s.parent&&s.state!=='已作废').slice().reverse()
+   .flatMap(s=>B.visibleLines(s)).filter(l=>l.orderId===line.orderId);
+  const at=earlier.findIndex(l=>l.ticketRows?.some(t=>t.keys.some(k=>line.ticketRows.some(r=>r.keys.includes(k)))));
+  const portion=(n,key)=>Math.max(0,Math.min(line[key],B.round(n-sum(earlier.slice(0,Math.max(0,at)).map(l=>l[key])))));
+  return {...line,...current,paid:portion(current.paid,'cost'),received:portion(current.received,'sale'),
+    advance:portion(current.advance,'sale'),offset:portion(current.offset,'cost')};
  }
  function current(ctx,s){
   const lines=B.visibleLines(s).map(l=>s.kind==='调整'?l:live(ctx,l));
@@ -199,9 +207,14 @@
      const cash=(part,amount)=>part.ledgerManaged?Number(part.settled||0):part.state==='成功'?Number(part.amount??amount):0;
      entry.received=cash(c.customer,c.saleDelta);entry.paid=cash(c.supplier,c.costDelta);
     }
-   }else basis=B.lineFrom(db,B.order(db,l.orderId));
+   }else if(l.ticketRows)basis={sale:combined.sale,cost:combined.cost};
+   else basis=B.lineFrom(db,B.order(db,l.orderId));
    const pending=s.parent||l.cancellation?[]:db.changes.filter(c=>c.effective&&c.orderId===l.orderId&&
-    (c.saleDelta||c.costDelta)&&!entry.changeIds.includes(c.id));
+    (c.saleDelta||c.costDelta)&&!entry.changeIds.includes(c.id)&&(!l.ticketRows||!c.scope?.length||l.ticketRows.some(t=>t.keys.some(k=>c.scope.includes(k)))));
+   if(l.ticketRows){
+    basis.sale=B.round(basis.sale+sum(pending.map(c=>c.saleDelta)));
+    basis.cost=B.round(basis.cost+sum(pending.map(c=>c.costDelta)));
+   }
    const pendingSale=sum(pending.map(c=>c.saleDelta)),pendingCost=sum(pending.map(c=>c.costDelta));
    const changed=(value,extra,base)=>B.number(value)&&B.number(base)&&B.round(value+extra)!==base;
    return {...entry,basisSale:basis.sale,basisCost:basis.cost,pendingCount:pending.length,pendingSale,pendingCost,
@@ -222,7 +235,7 @@
  }
  function updateCash(ctx,s){
   if(s.kind==='调整'||!['草稿','退回补充','审核中'].includes(s.state))return;
-  for(const line of s.lines)Object.assign(line,payment(ctx,B.order(ctx.db,line.orderId)));
+  for(const line of s.lines)Object.assign(line,live(ctx,line));
  }
  function fees(db,line,adjustment=false){
   const changes=(line.changeIds||[]).map(id=>db.changes.find(c=>c.id===id&&c.effective)).filter(Boolean);
@@ -345,7 +358,7 @@
    }else if(query.reason==='成本待核'){
     if(!r.reason.some(x=>['缺成本金额','缺采购依据','成本未确认','日报待核'].includes(x)))return false;
    }else if(query.reason&&!r.reason.some(reason=>reason.startsWith(query.reason)))return false;
-   if(query.keyword&&![r.customer,r.s?.id,r.s?.group,r.scope.ref,r.product,...r.ids,...r.orders.flatMap(o=>[o.sourceOrder,o.bookingAirlineNo,...(o.tickets||[]).flatMap(t=>[t.ticket,t.airlineNo])]),...r.pending.map(c=>c.id)].join(' ').toLowerCase().includes(query.keyword.trim().toLowerCase()))return false;
+   if(query.keyword&&![r.customer,r.s?.id,r.s?.group,r.scope.ref,r.product,...r.ids,...r.orders.flatMap(o=>[o.airGroup,o.productName,o.sourceOrder,o.bookingAirlineNo,...(o.tickets||[]).flatMap(t=>[t.ticket,t.airlineNo])]),...r.pending.map(c=>c.id)].join(' ').toLowerCase().includes(query.keyword.trim().toLowerCase()))return false;
    const dates=query.dateType==='trade'?r.trade:r.orders.map(o=>orderDates(ctx,o)[query.dateType||'start']);
    return !(query.from||query.to)||dates.some(d=>d&&(!query.from||d>=query.from)&&(!query.to||d<=query.to));
   });

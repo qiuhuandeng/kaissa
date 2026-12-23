@@ -8,9 +8,9 @@
  const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const fields=['keyword','who','person','due','kind'],params=Object.fromEntries(fields.map(k=>[k,q.get(k)||'']));
  const options=(list,v)=>list.map(([k,t])=>'<option value="'+E(k)+'" '+(k===v?'selected':'')+'>'+E(t)+'</option>').join('');
- const categories=['名单截止','退位期限','押金到期','待核票号','已出未提','已付未提','待定损','取消定损','结后变更未提','退回','逾期'];
+ const categories=['待核票号','已出未提','已付未提','待定损','取消定损','结后变更未提','退回','逾期'];
  function render(){
-  const ctx=AirWork.read(),today=ctx.today,items=AirWork.tasks(ctx).filter(x=>window.caesarAirCharterEnabled||!x.url.startsWith('tour/air-charter-detail.html'));
+  const ctx=AirWork.read(),today=ctx.today,items=AirWork.tasks(ctx).filter(x=>!/(air-charter|air-teams|air-bills|air-import|air-seat-requests|resource-procurement-inventory|air-reconciliation)/.test(x.url)&&categories.includes(x.kind));
   const state=x=>!x.date?'无日期':x.date<today?'已过日期':x.date===today?'今日':'之后';
   const all=items.filter(x=>(!params.person||x.person===params.person)&&(!params.who||params.who===x.who)&&(!params.due||params.due===state(x))&&
     [x.id,x.detail,x.party,x.kind,x.person].join(' ').toLowerCase().includes(params.keyword.trim().toLowerCase()));

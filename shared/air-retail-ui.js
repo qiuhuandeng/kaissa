@@ -18,10 +18,13 @@ window.createAirRetailViews=function({R,M,DV,field,section,facts,amount,line,esc
       field('经办人','operator',o.operator,'text',['孙丽','王芳','陈红'])+'</div>'+source(o,true));
   }
   function estimate(o){
+    if(o.onDemand)return '含服务费应收 '+amount(M.totals(o).sale,o.currency)+'　·　确认订单后按采购计划预付';
     const later=o.customerType==='内部'?'内部结算':o.clientTerms?.terms==='月结'||o.terms==='账期'?'月结':'';
     return '含服务费应收 '+amount(M.totals(o).sale,o.currency)+'　·　'+(later?later+'，出票前核对约定':'票前应到 '+amount(M.totals(o).sale,o.currency));
   }
   function paymentFacts(o,f){
+    if(o.onDemand)return facts([['客户结算方式',f.credit.terms],['已分配实收',amount(f.paid,o.currency)],['最晚出票时间',time(o)],
+      ['出票前应付',o.purchase?amount(o.purchase.beforeIssue,o.currency):'尚未登记采购'],['已付供应商',amount(o.paid||0,o.currency)]]);
     return facts([['结算方式',f.credit.terms],['票前应到',f.later?'按约定后结':before(o,f)],
       ['已分配实收',amount(f.paid,o.currency)],['最晚出票时间',time(o)],
       ...(f.credit.terms==='月结'?[['可用额度',amount(f.credit.available,o.currency)],['授权到期',f.credit.credit.until||'待核']]:[]),
@@ -62,7 +65,7 @@ window.createAirRetailViews=function({R,M,DV,field,section,facts,amount,line,esc
 
       (f.total!==null&&f.paid>f.total?line('实收超出应收 '+amount(F.round(f.paid-f.total),o.currency)+'，请核对原款'):'')+
       (advance?line('可用预收 '+amount(advance.available,o.currency),true):'')+
-      line(o.retailSource?'内部委托按约定结算':f.credit.allowed?'已满足票前款项条件':f.credit.reasons.join('、'),true)+'</div>';
+      line(o.retailSource?'内部委托按约定结算':o.onDemand?'客户待收 '+amount(Math.max(0,f.total-f.paid),o.currency):f.credit.allowed?'已满足票前款项条件':f.credit.reasons.join('、'),true)+'</div>';
   }
   function check(o,drawer=false){
     if((!drawer&&!R.retail(o))||!['待出票','出票中'].includes(o.state))return '';

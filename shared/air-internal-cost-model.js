@@ -72,7 +72,11 @@
     must(v.state !== '已接收', '本次确认版本已接收，不能重复办理');
     must(v.state !== '已拒绝', '本版本已拒绝，请等待航服核对并重新推送');
     if (v.accepted) must(['company', 'customer', 'group', 'currency'].every(k => v.accepted[k] === src[k]), '来源公司、团号或币种变化，请回原单核对，不可改挂费用');
-    if (decision === '接收') must(!db.receipts.some(r => r.id !== id && r.accepted && r.accepted.lines.some(l => src.lines.some(n => n.orderId === l.orderId))), '同笔机票费用已从另一张结算单接收，请回原单核对');
+    if (decision === '接收') must(!db.receipts.some(r => r.id !== id && r.accepted && r.accepted.lines.some(l => src.lines.some(n => {
+      if(n.orderId!==l.orderId)return false;
+      if(n.changeIds?.length||l.changeIds?.length)return n.changeIds?.some(id=>l.changeIds?.includes(id));
+      return !n.ticketRows || !l.ticketRows || n.ticketRows.some(a=>l.ticketRows.some(b=>a.keys.some(k=>b.keys.includes(k))));
+    }))), '同笔机票费用已从另一张结算单接收，请回原单核对');
     const r = receipt(db, id) || { id, accepted: null, rejected: null, history: [] };
     const entry = { at: new Date().toLocaleString('zh-CN'), by: actor.name, decision, note: String(note).trim(), before: v.amount, sourceAmount: src.amount, delta: v.delta, currency: src.currency, parts: copy(src.parts) };
     if (decision === '接收') { r.accepted = copy(src); r.rejected = null; }

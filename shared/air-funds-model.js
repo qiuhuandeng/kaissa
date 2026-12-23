@@ -101,7 +101,7 @@ const activeCollections=['待支付','部分到账','支付失败','结果待查
 function installmentKey(x,i){return x.id||'stage-'+(i+1)+'@'+x.date;}
 function receivablePlan(db,o,excludeClaim=''){
  const monthlyOrder=monthly(o);
- const total=sale(o),paid=received(db,o),remaining=total===null?null:Math.max(0,round(total-paid)),staged=o.state!=='已取消'&&!!o.installments?.length,isMonthly=monthlyOrder||o.state!=='已取消'&&credit(db,o).terms==='月结';
+ const total=sale(o),paid=received(db,o),remaining=total===null?null:Math.max(0,round(total-paid)),staged=o.state!=='已取消'&&!!o.installments?.length,isMonthly=monthlyTerms(o)||o.state!=='已取消'&&credit(db,o).terms==='月结';
  const nodes=staged?o.installments.map((x,i)=>({nodeKey:installmentKey(x,i),node:x.name||(['一押','二押','尾款'][i]||'第'+(i+1)+'次'),date:date(x.date)?x.date:'',amount:Number(x.amount)})):[{nodeKey:'balance',node:o.state==='已取消'?'取消费用':isMonthly?'月结票款':'一次票款',date:date(o.dueDate)?o.dueDate:'',amount:total}];
  const claims=db.claims.filter(c=>['已确认','待复核'].includes(c.state)&&c.id!==excludeClaim).flatMap(c=>c.lines.filter(l=>l.orderId===o.id).map(l=>({...l,state:c.state,nodeKey:l.nodeKey||db.links.find(p=>p.id===claimCollection(db,c))?.lines.find(x=>x.orderId===o.id)?.nodeKey||''})));
  const unassigned=staged?round(paid-sum(claims.filter(l=>l.state==='已确认'&&nodes.some(n=>n.nodeKey===l.nodeKey)).map(l=>l.amount))):0;
@@ -226,6 +226,7 @@ function identifyReceipt(db,n,customer,basis,role){
  const r=get(db,'receipts',n);access(r,role,['finance']);customer=customer?.trim();
  if(!customer)throw Error('请选择本笔来款的结算客户');
  if(r.customer===customer)return r;
+ if(r.sourceOrderId)throw Error('按订单登记的预收款须保留原结算客户');
  if(db.claims.some(c=>c.receipt===n&&['待复核','已确认'].includes(c.state))||db.refunds.some(f=>f.receipt===n&&!['退回补充','已撤回'].includes(f.state)))throw Error('本笔已有认款或退款记录，不能直接更换客户');
  if(r.collectionId&&get(db,'links',r.collectionId).customer!==customer)throw Error('客户与原收款申请不符');
  assignBuyer(db,r,customer);r.customer=customer;log(r,'确认结算客户：'+customer+'；'+(basis||'来款资料核对（演示）'),role);return r;
@@ -251,6 +252,10 @@ function claim(db,receipt,d,role){const r=get(db,'receipts',receipt);access(r,ro
 function reviewClaim(db,n,approve,reason,role){const c=get(db,'claims',n);access(c,role,['finance']);if(c.state!=='待复核')throw Error('仅待复核认款可以审核');if(!reason?.trim())throw Error('请填写复核意见');if(approve)claimCheck(db,get(db,'receipts',c.receipt),c,c.id);c.state=approve?'已确认':'退回补充';log(c,(approve?'确认认款：':'退回认款：')+reason,role);const receipt=get(db,'receipts',c.receipt);const collectionId=claimCollection(db,c);if(approve&&collectionId){const p=get(db,'links',collectionId);p.received=collectionReceived(db,p);p.state=p.received>=sum(p.lines.map(l=>l.amount))?'已收齐':'部分到账';log(p,'到账认款 '+sum(c.lines.map(l=>l.amount))+'；原流水 '+receipt.ref,role);}invalidateLinks(db);return c;}
 // 月结只按原单约定识别。客户另签新合同时，不更改旧现结订单。
 function monthly(o){
+ // 新流程按订单收汇款，不再依赖客户账单。历史账单仍可按原编号查看。
+ return !(typeof window!=='undefined'&&window.AirDemand)&&monthlyTerms(o);
+}
+function monthlyTerms(o){
  // 旧分次押款以一押、二押、尾款为准，单凭“账期”不能改成月结。
  if(o.installments?.length&&!o.clientTerms&&!o.billingPeriod&&!o.contract)return false;
  return o.customerType!=='内部'&&!o.retailSource&&
@@ -384,10 +389,11 @@ function collectionExamples(db){
   if(!r.collectionAccount){r.accountId=account.id;r.collectionAccount=copy(account);r.summary=r.customer===r.payer?'票款预付（演示）':'客户委托代付票款（演示）';}
  }
  if(!db.receipts.some(r=>r.id==='HFSKDEMO-UNKNOWN'))db.receipts.push({id:'HFSKDEMO-UNKNOWN',company,currency:'CNY',customer:'',payer:'周女士（演示付款方）',amount:3200,ref:'DEMO-BANK-UNCLAIMED',date:today(),proof:'待核来款回单（演示）',summary:'机票款，客户归属待确认',accountId:account.id,collectionAccount:copy(account),state:'已到账',history:[]});
- for(const [orderId,method,n] of [['HF20261017F02','支付链接',2000],['HF20261017F03','公账转账',20000],['HF20261017F04','二维码',2500]]){
+ for(const [orderId,originalMethod,n] of [['HF20261017F02','支付链接',2000],['HF20261017F03','公账转账',20000],['HF20261017F04','二维码',2500]]){
+  const method=typeof window!=='undefined'&&window.AirDemand&&originalMethod==='二维码'?'公账转账':originalMethod;
   const o=db.orders.find(o=>o.id===orderId);
   if(!o||o.company!==company||o.currency!=='CNY'||!collectible(o)||due(db,o)<n||db.links.some(p=>p.lines.some(l=>l.orderId===o.id)))continue;
-  const p=createLink(db,[o.id],new Date(Date.now()+86400000).toISOString(),'superadmin',{method,accountId:account.id,node:method==='公账转账'?'一押':'票款',remark:'默认演示资料',lines:[{orderId:o.id,amount:n,...(o.installments?.length?{nodeKey:installmentKey(o.installments[0],0)}:{})}]});
+  const p=createLink(db,[o.id],new Date(Date.now()+86400000).toISOString(),'superadmin',{method,accountId:account.id,node:o.installments?.length?'一押':'票款',remark:'默认演示资料',lines:[{orderId:o.id,amount:n,...(o.installments?.length?{nodeKey:installmentKey(o.installments[0],0)}:{})}]});
   p.id='HFZFDEMO-'+orderId.slice(-3);
   if(method==='支付链接'&&!db.receipts.some(r=>r.ref==='DEMO-PARTIAL-1000')){
    const r=payResult(db,p.id,{result:'成功',amount:1000,ref:'DEMO-PARTIAL-1000',lines:[{orderId:o.id,amount:1000}]},'superadmin');

@@ -1,8 +1,17 @@
 (function(){
 'use strict';
 const R=window.AirReconciliation;if(!R)return;const q=new URLSearchParams(location.search),isApproval=location.pathname.endsWith('/approvals.html');let root=document.querySelector('#air-reconciliation-app');
+if(isApproval&&window.AirDemand){
+ if(q.get('business')==='airrecon')location.replace('approvals.html?business=air');
+ return;
+}
 if(isApproval&&q.get('business')!=='airrecon'){const bar=document.querySelector('#approvalHeadPanel .list-page-head');if(bar){const a=document.createElement('a');a.className='btn btn-secondary';a.href='approvals.html?business=airrecon';a.textContent='航服对账审批';bar.append(a);}return;}
 if(isApproval){document.querySelectorAll('#approvalHeadPanel,.approvals-list-surface').forEach(x=>x.hidden=true);root=document.createElement('main');root.id='air-reconciliation-app';document.querySelector('#approvalHeadPanel').after(root);}if(!root)return;
+if(!isApproval&&window.AirDemand){
+ root.className='ab-app ar-app';
+ if(q.get('kind')==='内部供票')AirDemand.internal(root);else AirDemand.statement(root);
+ return;
+}
 let db=R.load(),role='superadmin';let kind=q.get('kind')||'BSP账单',current=q.get('id')||'',filters={},lineFilters={},lineSearch={},dirty=false,context=null,previewRows=[],importName='手工核录',confirmFn=null;
 const internal=!isApproval&&(db.sheets.find(s=>s.id===current)?.kind||kind)==='内部供票';
 const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),m=(n,c='CNY')=>n==null||n===''||!Number.isFinite(Number(n))?'—':(c==='CNY'?'¥':c+' ')+(Number(n)||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}),line=(s,weak=false)=>'<span class="ab-line'+(weak?' ab-muted':'')+'">'+E(s)+'</span>';
