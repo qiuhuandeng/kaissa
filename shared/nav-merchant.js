@@ -1,9 +1,11 @@
 (function () {
   const bootScript = document.currentScript;
+  // 切换到不同层级的目录后，浏览器会按新地址重新解析 script.src。
+  const shellUrl = new URL(bootScript.src || "../../shared/nav-merchant.js", window.location.href);
   // 发布时填入带内容版本的文件名。本地直接打开 HTML 仍使用原目录。
   const shellAssets = {};
   const routeIndex = null;
-  const assetUrl = file => new URL(shellAssets[file.split("?")[0]] || file, bootScript.src).href;
+  const assetUrl = file => new URL(shellAssets[file.split("?")[0]] || file, shellUrl).href;
   const libraries = {
     JSZip: "vendor/jszip-3.10.1.min.js",
     CaesarPdfText: "vendor/pdfjs-5.7.284-text.min.js",
@@ -54,6 +56,7 @@
     return null;
   }
 
+  const isAir1 = url => url.pathname.includes("/merchant/air1/");
   function merchantDestination(url) {
     // 老的外采入口和内部供票地址归回各自的菜单，保留单号、账期和明细筛选。
     const params = url.searchParams;
@@ -65,17 +68,29 @@
       return target;
     }
     const path = url.pathname;
-    if (/\/tour\/air-(teams|import|seat-requests)\.html$/.test(path) ||
-        path.endsWith("/tour/resource-procurement-inventory.html") && params.get("kind")==="air" ||
-        path.endsWith("/finance/air-bills.html")) {
-      const target = new URL("../tour/air-orders.html",url);
-      const order = params.get("order") || params.get("team");
-      if (order) target.searchParams.set("order", order);
+    // 已撤下的独立页面只属于航服1。两版同名页面仍以原地址打开航服2。
+    if (isAir1(url)) {
+      if (/\/finance\/finance-(invoice|nc)\.html$/.test(path) && params.get("business") !== "airclose") {
+        const other = new URL(url);
+        other.pathname = path.replace("/merchant/air1/", "/merchant/");
+        return other;
+      }
+      if (path.endsWith("/approval/approvals.html") && !params.has("business")) {
+        return new URL("../../approval/approvals.html?view=todo", url);
+      }
+    } else if (/\/tour\/air-(teams|import)\.html$/.test(path) ||
+        path.endsWith("/tour/resource-procurement-inventory.html") && params.get("kind") === "air" ||
+        path.endsWith("/finance/air-bills.html") ||
+        path.endsWith("/finance/air-reconciliation.html") && ["供应商账单","平台订单","银行流水"].includes(params.get("kind"))) {
+      const target = new URL(url);
+      target.pathname = path.replace(/\/merchant\//, "/merchant/air1/");
       return target;
-    }
-    if (path.endsWith("/tour/supplier-reconciliation.html") && params.get("air")==="1" ||
-        path.endsWith("/finance/air-reconciliation.html") && params.has("kind") && !["内部供票","BSP账单"].includes(params.get("kind"))) {
-      return new URL("../finance/air-reconciliation.html",url);
+    } else if (path.endsWith("/tour/supplier-reconciliation.html") && params.get("air") === "1") {
+      const target = new URL("../air1/finance/air-reconciliation.html", url);
+      target.search = url.search;
+      target.searchParams.delete("air");
+      target.searchParams.set("kind", "供应商账单");
+      return target;
     }
     if (url.pathname.endsWith("/finance/air-settlement.html") && params.get("kind") === "内部供票") {
       const target = new URL("air-reconciliation.html", url);
@@ -257,7 +272,32 @@
       ],
     },
     {
-      title: "航服中心",
+      title: "航服1",
+      icon: "plane",
+      children: [
+        {
+          title: "航服业务",
+          children: [
+            { title: "机票订单", href: "air1/tour/air-orders.html" },
+            { title: "团队供票", href: "air1/tour/air-teams.html" },
+            { title: "机位管理", href: "air1/tour/resource-procurement-inventory.html?kind=air" },
+            { title: "出票核对", href: "air1/tour/air-import.html" },
+            { title: "退改处理", href: "air1/tour/air-changes.html" },
+          ],
+        },
+        {
+          title: "结算与对账",
+          children: [
+            { title: "业务结算", href: "air1/finance/air-settlement.html" },
+            { title: "客户对账", href: "air1/finance/air-bills.html" },
+            { title: "采购对账", href: "air1/finance/air-reconciliation.html" },
+            { title: "内部对账", href: "air1/finance/air-reconciliation.html?kind=内部供票" },
+          ],
+        },
+      ],
+    },
+    {
+      title: "航服2",
       icon: "plane",
       children: [
         {
@@ -599,7 +639,7 @@
     },
   ];
   if (window.caesarAirCharterEnabled) {
-    const air = menu.find(item => item.title === "航服中心");
+    const air = menu.find(item => item.title === "航服2");
     air.children.find(group => group.title === "航服业务").children.push({ title: "包机项目", href: "tour/air-charters.html" });
   }
   const fullMenu = menu.slice();
@@ -636,7 +676,8 @@
     产品中心: "产品",
     营销中心: "营销",
     会员中心: "会员",
-    航服中心: "航服",
+    航服1: "航服1",
+    航服2: "航服2",
     销售中心: "销售",
     门店中心: "门店",
     客户管理: "客户",
@@ -657,7 +698,6 @@
     产品中心: "产品中心",
     营销中心: "营销中心",
     会员中心: "会员中心",
-    航服中心: "航服中心",
     销售中心: "销售中心",
     门店中心: "门店中心",
     客户管理: "客户管理",
@@ -699,7 +739,7 @@
   const approvalViewKeys = new Set(["todo", "mine", "cc", "overview", "config"]);
   const masterdataRouteKeys = new Set(["poi", "hotel", "restaurant", "vehicle", "alias"]);
   const trafficProcurementKeys = new Set(["air", "cruise"]);
-  const merchantBaseUrl = new URL("../merchant/", new URL(bootScript.src || "../../shared/nav-merchant.js", window.location.href));
+  const merchantBaseUrl = new URL("../merchant/", shellUrl);
 
   function normalizeMerchantTheme(value) {
     return value === "purple" || value === "teal" || value === "onyx" || value === "titan" ? value : "blue";
@@ -768,6 +808,14 @@
     let file = markerIndex >= 0 ? normalizedPath.slice(markerIndex + merchantMarker.length) : (normalizedPath.split("/").pop() || "dashboard.html");
     file = (file || "dashboard.html").split("?")[0];
     if (file.endsWith("/")) file += "dashboard.html";
+    if (file.startsWith("air1/")) {
+      if (file === "air1/tour/resource-procurement-inventory.html") return file + "?kind=air";
+      if (file === "air1/finance/air-funds.html" && ["付款办理","平台预付"].includes(url.searchParams.get("tab"))) return file + "?tab=付款办理";
+      if (file === "air1/finance/air-reconciliation.html" && ["内部供票","银行流水"].includes(url.searchParams.get("kind"))) return file + "?kind=" + url.searchParams.get("kind");
+      if (file === "air1/approval/approvals.html") return file + "?business=" + url.searchParams.get("business");
+      if (file === "air1/finance/finance-invoice.html" || file === "air1/finance/finance-nc.html") return file + "?business=airclose";
+      return file;
+    }
     if (file === "tour/schedules.html" && (url.searchParams.get("mice") === "1" || url.searchParams.get("batchType") === "项目团")) {
       return "tour/schedules.html?mice=1";
     }
@@ -964,6 +1012,20 @@
     "channel/distribution-reconciliation.html": { href: "channel/distribution-reconciliation.html", title: "分销对账" },
     "channel/sync_logs.html": { href: "channel/ota_exceptions.html", title: "异常日志" },
   };
+
+  // 航服1从单据打开的财务和审批页面保留各自归属，使用独立标签。
+  pageOwners["air1/tour/air-order-detail.html"] = {href:"air1/tour/air-orders.html", title:"机票订单详情"};
+  pageOwners["air1/tour/air-order-edit.html"] = {
+    href:"air1/tour/air-orders.html", get title() { return pageOwners["tour/air-order-edit.html"].title; }
+  };
+  pageOwners["air1/tour/air-customers.html"] = pageOwners["tour/air-customers.html"];
+  pageOwners["air1/finance/air-reconciliation.html?kind=银行流水"] = {href:"finance/air-funds.html",title:"银行对账"};
+  for (const item of menu.find(m => m.title === "财务").children.find(g => g.title === "航服财务").children) {
+    pageOwners["air1/" + item.href] = {href:item.href, title:item.tabTitle || item.title};
+  }
+  for (const [key, title] of Object.entries({air:"航服审批",airfunds:"航服资金审批",airrecon:"航服对账审批",airclose:"航服开票"})) {
+    pageOwners["air1/approval/approvals.html?business=" + key] = {href:"approval/approvals.html?view=todo", title};
+  }
 
   function demoConfig() {
     return window.CAESAR_DEMO_CONFIG || {};
@@ -1416,7 +1478,7 @@
         if (item.href) centerTitles[item.href] = item.tabTitle || item.title;
         if (item.children) collectCenterTitles(item.children);
       });
-      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心", "航服中心"].includes(item.title)));
+      collectCenterTitles(menu.filter(item => ["会员中心", "营销中心", "产品中心", "履约中心", "邮轮中心", "航服1", "航服2"].includes(item.title)));
       collectCenterTitles(menu.find(item => item.title === "财务").children.filter(item => item.title === "航服财务"));
       if (!Array.isArray(tabs)) return [];
       const migrated = tabs.filter(tab => tab && typeof tab.href === 'string' &&
@@ -1428,6 +1490,14 @@
           return template ? { href: 'marketing/coupon-tiers.html?' + new URLSearchParams({template, mode: 'edit', tab: 'rules'}), title: '编辑券模板' } : { href: 'marketing/coupon-templates.html', title: '优惠券' };
         }
         if (['marketing/activity-approvals.html','member/level-approvals.html'].includes(tab.href.split('?')[0])) return {href:'approval/approvals.html?view=todo',title:'待我审批'};
+        // 恢复浏览器里已有的团队、机位和客户对账标签，避免与新地址重复。
+        if (/^(tour\/(air-|resource-procurement-inventory)|finance\/air-)/.test(tab.href)) {
+          const destination = merchantDestination(new URL(tab.href, merchantBaseUrl));
+          if (isAir1(destination)) {
+            const file = fileFromUrl(destination);
+            return airTab(file, destination, centerTitles[file] || tab.title) || {href:file, title:tab.title};
+          }
+        }
         // Older center tabs omitted the member/activity/template identifier.
         if (tab.href.startsWith("finance/air-settlement.html?")) {
           const params = new URL(tab.href, merchantBaseUrl).searchParams;
@@ -1479,12 +1549,29 @@
   const airTabStorage = "caesar-air-view:";
   let activeAirTab;
   function airTab(file, url, title) {
+    if (!file.startsWith("air1/")) return airRecord(file, url, title);
+    const tab = airRecord(file.slice(5), url, title);
+    return tab && { ...tab, href:"air1/" + tab.href };
+  }
+  function airRecord(file, url, title) {
     if (file === "tour/air-orders.html") return {href:file, title:title || "机票订单"};
     if (url.searchParams.get("fromAir")==="1" && ["sales/orders-detail.html","tour/schedules-detail.html"].includes(file)) file+="?fromAir=1";
     if (file === "tour/air-order-edit.html" && url.searchParams.get("type") === "team" && !url.searchParams.has("id")) {
       return {href:file+"?type=team", title:"新增团队票"};
     }
+    if (file === "tour/air-order-edit.html" && url.searchParams.get("type") === "bsp" && !url.searchParams.has("id")) {
+      return {href:file+"?type=bsp", title:"新增散客票"};
+    }
+    if (file === "tour/air-order-edit.html" && url.searchParams.has("id")) {
+      return {href:file + url.search, title:"编辑机票订单 · " + url.searchParams.get("id")};
+    }
     let rule = airTabRules[file];
+    if (isAir1(url)) {
+      if (file === "finance/air-reconciliation.html") rule = ["id","采购对账"];
+      if (file === "finance/air-reconciliation.html?kind=内部供票") rule = ["id","内部对账"];
+      if (file === "finance/air-reconciliation.html?kind=银行流水") rule = ["id","银行对账"];
+      if (file.startsWith("approval/approvals.html?business=")) rule = ["id",title];
+    }
     if (file==="finance/air-funds.html" || file==="finance/air-funds.html?tab=付款办理") {
       rule=[["request","付款申请"],["collection","收款申请"],["receipt","到账记录"]].find(([name])=>url.searchParams.has(name));
     }
@@ -1557,7 +1644,7 @@
     activeAirTab = air ? {key:currentHref,file,title} : null;
     const tabs = readTabs(storageKey);
     // 旧标签没有订单号，不能让它重新打开列表第一单。
-    if (file === "tour/air-order-detail.html" && air?.href !== file) {
+    if (file.endsWith("tour/air-order-detail.html") && air?.href !== file) {
       const legacy = tabs.findIndex(tab => tab.href === file);
       if (legacy >= 0) tabs.splice(legacy,1);
     }
@@ -1591,7 +1678,13 @@
 
       const label = document.createElement("span");
       label.className = "page-tab-label";
-      label.textContent = tab.title;
+      const version = isAir1(destination) ? "航服1" :
+        /\/merchant\/(tour\/air-(orders|changes|order-edit|order-detail)|finance\/air-(settlement|reconciliation))\.html$/.test(destination.pathname) ? "航服2" : "";
+      label.textContent = version ? version + " · " + tab.title : tab.title;
+      if (version) {
+        item.title = label.textContent;
+        item.classList.add("air-record-tab");
+      }
 
       const close = document.createElement("button");
       close.className = "page-tab-close";
@@ -1737,7 +1830,7 @@
     };
   }
 
-  const sharedStylePath = new URL("style.css", bootScript.src).pathname;
+  const sharedStylePath = new URL("style.css", shellUrl).pathname;
   const styleSelector = 'style,link[rel="stylesheet"]';
   function pageStyles(doc, url) {
     return Array.from(doc.querySelectorAll(styleSelector)).filter(node =>
@@ -1775,7 +1868,7 @@
     if (page === "tour/schedules.html" && !q.has("mice") && !q.has("batchType") && name.startsWith("mice-")) return "omit";
     if ((page === "cruise/procurement-contracts.html" || page === "cruise/procurement-orders.html") &&
         !url.search && /^(cruise-closeout[.-]|cruise-finance-model\.)/.test(name)) return "cruiseDetail";
-    if (page === "tour/air-orders.html" && !q.has("resumeTeam")) {
+    if ((page === "tour/air-orders.html" || page === "air1/tour/air-orders.html") && !q.has("resumeTeam")) {
       switch (name) {
         case "air-business-ui.js":
         case "air-source-demand-ui.js": return "change";
@@ -2712,6 +2805,12 @@
     options.onCommit?.();
     saveAirView(source);
     pageScope.dispose();
+    // 导航常驻。切换版本时释放上版业务对象，避免复用另一版的出票及结算规则。
+    if (isAir1(currentRouteUrl) !== isAir1(url)) {
+      for (const key of Object.keys(window)) {
+        if (/^(Air[A-Z]|createAir[A-Z]|openAirCustomerTerms|airSupplier)/.test(key) && key !== "AirOrdersExcel") delete window[key];
+      }
+    }
     const content = document.createElement("section");
     content.className = "content caesar-content-loading";
     document.querySelector(".main-area > .content").replaceWith(content);

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {pathToFileURL}=require('node:url');
 const {chromium}=require(process.env.CAESAR_PLAYWRIGHT_PATH||'playwright');
 const evidence=process.env.AIR_FLOW_EVIDENCE;
-const root=path.resolve(__dirname,'../merchant/tour');
+const root=path.resolve(__dirname,'../merchant/air1/tour');
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true,args:['--allow-file-access-from-files']});
  const errors=[];
@@ -32,7 +32,11 @@ const root=path.resolve(__dirname,'../merchant/tour');
   for(const n of ['王强','赵敏'])await p.uncheck('input[aria-label="'+n+'"]');
   await act('draft');
   await go('air-orders');await tap('新增订单');await tap('新增团队票');
-  await p.waitForURL('**/air-order-edit*');
+  await p.waitForSelector('#ao-layer.show [data-ao=work-save]');
+  assert.match(await p.innerText('#ao-layer'),/新增团队票/);
+  await hit('#ao-layer-footer [data-ao=close]');
+  // 12 月 19 日列表已改为快速建单。旧分步编辑地址仍应能续办并返回原单。
+  await p.goto(pathToFileURL(path.join(root,'air-order-edit.html')).href+'?type=team');
   await p.selectOption('[data-field=teamGroup]',group);
   assert.match(await body(),/已选 1 笔 · 2 人/);
   assert.match(await body(),/已有订单.*张建国.*李梅/);

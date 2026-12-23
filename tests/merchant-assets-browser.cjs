@@ -110,17 +110,19 @@ async function checkMenuEntry(browser,base) {
   for (const [view,rows] of Object.entries(views)) {
     if (view!=='todo') await go(approval+'?view='+view);
     assert.equal(await page.locator('.content tbody tr').count(),rows);
-    assert.equal(await page.locator('#approvalHeadPanel a[href*="business=air"]').count(),4);
+    assert.equal(await page.locator('#approvalHeadPanel a[href*="business=air"]').count(),3);
   }
   assert.equal(count('/approval/approvals.html'),1);
   assert.equal(count('-air-'),0);
-  for (const [key,text] of [['air','票务退改'],['airfunds','申请依据'],['airrecon','对账方'],['airclose','票据类型']]) {
+  for (const [key,text] of [['air','票务退改'],['airfunds','申请依据'],['airclose','票据类型']]) {
     await click('#approvalHeadPanel a[href$="business='+key+'"]');
     await page.waitForFunction(text=>document.querySelector('.content:not(.caesar-content-loading)')?.innerText.includes(text),text);
     await go(approval+'?view=todo');
   }
   assert.equal(count('/approval/approvals.html'),1);
-  console.log('PASS 页面和脚本并行下载，普通审批四种列表共用模板，四个航服入口均可办理');
+  await go('air1/approval/approvals.html?business=airrecon');
+  assert.match(await page.locator('.content').innerText(),/对账方/);
+  console.log('PASS 页面和脚本并行下载，普通审批四种列表共用模板，航服2三项审批及航服1对账审批均可办理');
 
   const before = requests.length;
   await go('tour/schedules.html');
@@ -133,7 +135,7 @@ async function checkMenuEntry(browser,base) {
   assert.equal(await page.locator('#mice-app').count(),0);
   console.log('PASS 团期列表跳过会奖文件，同一地址进入项目团控并返回');
 
-  const orders = 'tour/air-orders.html', away = 'product/product-market.html';
+  const orders = 'air1/tour/air-orders.html', away = 'product/product-market.html';
   await go(orders);
   assert.equal(await page.locator('#air-orders-app tbody tr').count(),18);
   for(const file of ['air-import-flow-ui','air-documents-ui','air-customers-ui','qrcode-generator','jszip-'])assert.equal(count('-'+file),0,file);
@@ -169,9 +171,9 @@ async function checkMenuEntry(browser,base) {
   const download = page.waitForEvent('download');
   await click('[data-ao=export-orders]');
   assert.match((await download).suggestedFilename(),/\.xlsx$/);
-  await go('tour/air-teams.html');
+  await go('air1/tour/air-teams.html');
   assert.ok(await page.locator('#air-teams tbody tr').count()>0);
-  await go('finance/air-reconciliation.html');
+  await go('air1/finance/air-reconciliation.html');
   assert.ok(await page.locator('#air-reconciliation-app tbody tr').count()>0);
   for(const name of ['air-common','air-supply','air-client-data','air-order-source','air-document-data'])assert.equal(count('-'+name+'.js'),1,name);
   console.log('PASS 机票订单导入失败重试、预览、切页取消、资料、出票、退改、收款、客户条款、导出和跨菜单复用');
@@ -218,7 +220,7 @@ async function checkMenuEntry(browser,base) {
     const ready = selector => page.locator('.content:not(.caesar-content-loading) ' + selector).first().waitFor();
     const menu = title => page.locator('a.nav-item[title="' + title + '"]');
     const count = text => requests.filter(name=>name.includes(text)).length;
-    await page.goto(base+'finance/air-bills.html');
+    await page.goto(base+'air1/finance/air-bills.html');
     await ready('#air-bills tbody tr');
     await page.waitForFunction(()=>!!window.CruisePaymentReminders);
     const warm = page.waitForResponse(r=>r.url().endsWith('-air-reconciliation-view.js'));

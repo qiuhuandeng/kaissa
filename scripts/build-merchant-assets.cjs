@@ -18,7 +18,8 @@ const read = file => fs.readFileSync(path.join(root, 'shared', file), 'utf8');
 const digest = data => createHash('sha256').update(data).digest('hex').slice(0, 16);
 const assets = new Map();
 function emit(file, data) {
-  const name = path.posix.join(path.posix.dirname(file), '_v' + digest(data) + '-' + path.posix.basename(file));
+  // 航服1独立脚本仍在 /shared/ 下按内容发布，与同名的航服2脚本分别缓存。
+  const name = path.posix.join(file.startsWith('air1/') ? '.' : path.posix.dirname(file), '_v' + digest(data) + '-' + path.posix.basename(file));
   fs.writeFileSync(path.join(output, 'shared', name), data);
   return name;
 }
@@ -89,13 +90,21 @@ const groups = [
   ['mice-summary', 'mice-business-summary-model mice-business-summary-ui'],
   ['member-marketing-base', 'member-marketing-model member-marketing-catalog'],
   ['member-marketing-pages', 'member-marketing-ui member-marketing-views member-marketing-actions']
-].map(([name, list]) => {
+].flatMap(([name, list]) => {
   const files = list.split(' ').map(key => key + '.js');
-  const scripts = files.map(read);
-  if (scripts.some(s => /currentScript/.test(s))) throw Error('脚本需要独立加载 ' + name);
-  const match = new RegExp(files.map(file => '<script src="\\.\\./\\.\\./shared/' + file.replace('.', '\\.') +
-    '(?:\\?v=[^"]+)?"></script>').join('\\s*'), 'g');
-  return {match, script:'<script src="../../shared/' + emit(name + '.js', scripts.join('\n;\n')) + '"></script>'};
+  function group(paths, prefix) {
+    const scripts = paths.map(read);
+    if (scripts.some(s => /currentScript/.test(s))) throw Error('脚本需要独立加载 ' + name);
+    const match = new RegExp(paths.map(file => '<script src="' + (prefix + file).replaceAll('.', '\\.') +
+      '(?:\\?v=[^"]+)?"></script>').join('\\s*'), 'g');
+    return {match, script:'<script src="' + prefix + emit(name + '.js', scripts.join('\n;\n')) + '"></script>'};
+  }
+  const versions = [group(files, '../../shared/')];
+  if (name.startsWith('air-')) {
+    const previous = files.map(file => fs.existsSync(path.join(root, 'shared/air1', file)) ? 'air1/' + file : file);
+    versions.push(group(previous, '../../../shared/'));
+  }
+  return versions;
 });
 
 const sourceTag = /<(?:link|script)\b[^>]*?\b(?:href|src)="((?:\.\.\/)+shared\/)([\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"[^>]*>/g;
@@ -119,10 +128,10 @@ for (const name of fs.readdirSync(path.join(root,'merchant'), {recursive:true}))
 
   for (const {match, script} of groups) html = html.replace(match, script);
   // 航服列表的相邻样式原本是十余次小文件请求。合并后仍在 shared 下解析相对地址。
-  html = html.replace(/(?:<link rel="stylesheet" href="\.\.\/\.\.\/shared\/air-[\w-]+\.css(?:\?v=[^"]+)?">\s*){3,}/g, tags => {
+  html = html.replace(/(?:<link rel="stylesheet" href="(?:\.\.\/)+shared\/air-[\w-]+\.css(?:\?v=[^"]+)?">\s*){3,}/g, tags => {
     const css = [...tags.matchAll(/shared\/(air-[\w-]+\.css)/g)].map(m=>read(m[1])).join('\n');
     if (/@import\b/.test(css)) return tags;
-    return '<link rel="stylesheet" href="../../shared/' + emit('air-page.css',css) + '">';
+    return '<link rel="stylesheet" href="' + tags.match(/href="((?:\.\.\/)+shared\/)/)[1] + emit('air-page.css',css) + '">';
   });
   html = html.replace(sourceTag, (tag, prefix, resource) => {
     if (resource.startsWith('_v')) return tag;

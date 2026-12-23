@@ -4741,10 +4741,15 @@
 
       applyUrlFilters();
       applyOrderFilters();
-      window.setTimeout(applyOrderFilters, 0);
+      var initialFilter = window.setTimeout(applyOrderFilters, 0);
+      var loadedFilter;
       window.addEventListener('load', function () {
-        window.setTimeout(applyOrderFilters, 50);
+        loadedFilter = window.setTimeout(applyOrderFilters, 50);
       });
+      window.caesarPageSignal.addEventListener('abort', function () {
+        window.clearTimeout(initialFilter);
+        window.clearTimeout(loadedFilter);
+      }, { once: true });
     })();
   </script>
 </body>
