@@ -234,6 +234,7 @@ function blockers(o,today=businessDay(),funding=null,business=typeof window!=='u
  }
  if(o.onDemand){
    if(!o.purchase)e.push('本单尚未登记采购');
+   else if(o.purchase.parts?.some(p=>p.plan.reduce((n,x)=>n+Number(x.paid||0),0)+0.001<p.beforeIssue))e.push('部分采购尚未付足出票前应付金额');
    else if(Number(o.paid||0)<Number(o.purchase.beforeIssue))e.push('出票前应付 '+o.currency+' '+o.purchase.beforeIssue+'，已付 '+Number(o.paid||0));
  }else if(funding){if(!funding.allowed)e.push(...funding.reasons);}
  else if(o.retailSource){
@@ -540,6 +541,17 @@ function load({readOnly=false}={}){let data;try{data=JSON.parse(sessionStorage.g
  data.orders.unshift(sample);
 }
 if(typeof window!=='undefined'&&window.AirDemand){
+ if(!data.orders.some(o=>o.id==='HF-D1223')){
+  // 已付两期定金，三人同一订座。供分批出票、未出票减人和取消定损使用。
+  const sample=copy(seed().orders.find(o=>o.id==='HF20261017002'));
+  const people=[['周舟','ZHOU/ZHOU'],['宋佳','SONG/JIA'],['顾宁','GU/NING']].map(([name,english],i)=>({
+   ...sample.people[0],id:'DEMO'+i,name,english,docNo:'E1200030'+i,docType:'护照'}));
+  const plan=['一定','二定','三定','票款'].map((type,i)=>({type,amount:[600,300,0,2700][i],paid:[600,300,0,0][i],date:'2026-12-2'+(i+1),paidAt:i<2?'2026-12-2'+(i+1):'',ref:i<2?'HK1223-'+i:''}));
+  Object.assign(sample,{id:'HF-D1223',type:'团队票',onDemand:true,teamSourceMode:'外部委托',externalGroup:'HY-1223',airGroup:'HF-T-D1223',productName:'上海会展往访团',requestedCount:3,
+   bookingPnr:'KT23BJ',seatRequest:'按需采购',returnOn:'2027-02-05',departOn:'2027-02-01',state:'待出票',people,tickets:[],legs:[leg('L1','PEK','SHA','2027-02-01','CA1501')],
+   sale:4050,service:0,cost:3600,fare:3300,tax:300,received:1000,paid:900,costConfirmed:true,costBasis:'航司确认件',purchase:{supplier:sample.supplier,flight:'CA1501',date:'2026-12-21',method:'银行汇款',beforeIssue:900,plan}});
+  syncTickets(sample);data.orders.splice(1,0,sample);
+ }
  for(const o of data.orders){
   if(['草稿','待确认','待出票','出票中'].includes(o.state)&&!o.charterVersion&&o.type!=='包机票')o.onDemand=true;
  }

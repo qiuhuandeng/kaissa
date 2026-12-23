@@ -71,8 +71,39 @@ window.createAirIssuanceViews=function(ctx){
   const used=new Set(D.orders().flatMap(r=>r.tickets.map(t=>t.ticket)));
   return [...new Map(D.dailyRows().filter(r=>!used.has(r[4])&&(!r[0]||r[0]===o.id)&&(!r[1]||r[1]==='—'||r[1]===D.group(o))).map(r=>[r[4],r])).values()];
  }
+ function bookingGroups(o){
+  const available=o.tickets.filter(t=>eligible(t)&&!work.drafts[key(t)]?.ticket);
+  const groups=new Map();
+  for(const r of candidates(o).filter(r=>r[10]&&!Object.values(work.drafts).some(d=>d.ticket===r[4]))){
+   const k=[r[10],r[11]].filter(Boolean).join(' · ');
+   if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);
+  }
+  if(!available.length)return '';
+  const pick=available.map(t=>[key(t),[o.people.find(p=>p.id===t.personId)?.name,o.legs.find(l=>l.id===t.legId)?.flight].join(' · ')]);
+  return [...groups].map(([name,rows])=>'<details class="ac-panel ac-booking"><summary>按订座编号带入　'+esc(name)+'　'+rows.length+' 张</summary>'+
+   '<div class="ac-head"><label><input type="checkbox" data-bsp-all> 全选已匹配旅客</label><span data-bsp-count></span></div>'+
+   D.table(['选择','票号 / 国内国际','对应旅客及航班','票面价','税费','代理费 / 费率'],rows.map(r=>{
+    const matched=available.filter(t=>o.people.find(p=>p.id===t.personId)?.name===r[8]&&o.legs.find(l=>l.id===t.legId)?.flight===r[9]);
+    const match=matched.length===1?key(matched[0]):'';
+    return ['<input type="checkbox" aria-label="选择票号 '+esc(r[4])+'" data-bsp-ticket="'+esc(r[4])+'" '+(match?'checked':'')+'>',
+     esc(r[4])+'<small>'+esc([r[7],r[8]].filter(Boolean).join(' · '))+'</small>',
+     '<select aria-label="对应旅客 '+esc(r[4])+'" data-bsp-target>'+options([['','选择旅客和航班'],...pick],match)+'</select>',D.fmt(r[12]),D.fmt(r[13]),esc([r[14],r[15]].filter(v=>v!=='').join(' / '))];
+   }))+btn('带入所选客票','pick-group')+'</details>').join('');
+ }
+ function bookingCount(group){
+  const boxes=[...group.querySelectorAll('[data-bsp-ticket]')],checked=boxes.filter(x=>x.checked);
+  const all=group.querySelector('[data-bsp-all]'),n=boxes.filter(x=>x.closest('tr').querySelector('select').value).length;
+  all.checked=!!n&&checked.length===n;all.indeterminate=!!checked.length&&checked.length<n;
+  group.querySelector('[data-bsp-count]').textContent='已选 '+checked.length+' 张 · 待匹配 '+(boxes.length-n)+' 张';
+  group.querySelector('[data-ais=pick-group]').disabled=!checked.length;
+ }
+ function applyDaily(t,r){
+  const d=work.drafts[key(t)];
+  Object.assign(d,{method:'BSP',airlineNo:'',ticket:r[4],issuedDate:r[5]||d.issuedDate,airline:r[6]||d.airline,region:r[7]||d.region,
+   state:'已出票',selected:true,pnr:r[10]||d.pnr,daily:{ticket:r[4],route:r[11],fare:r[12],tax:r[13],agency:r[14],rate:r[15]}});
+ }
  function dailyPicker(o){
-  return '<div class="ad-strip"><label for="ais-daily">BSP 日报</label><input list="ais-choices" id="ais-daily" placeholder="票号 / 姓名 / 航班 / 航司"><datalist id="ais-choices">'+candidates(o).map(r=>'<option value="'+esc(r.slice(4).join(' · '))+'"></option>').join('')+'</datalist>'+btn('带入客票','pick')+btn('手工录入','manual')+'</div>';
+  return '<div class="ad-strip"><label for="ais-daily">BSP 日报</label><input list="ais-choices" id="ais-daily" placeholder="票号 / 姓名 / 航班 / 航司"><datalist id="ais-choices">'+candidates(o).map(r=>'<option value="'+esc(r.slice(4).join(' · '))+'"></option>').join('')+'</datalist>'+btn('带入客票','pick')+btn('手工录入','manual')+'</div>'+bookingGroups(o);
  }
  function draw(){
   const o=order(),can=o.tickets.some(eligible),team=o.type==='团队票';
@@ -96,6 +127,7 @@ window.createAirIssuanceViews=function(ctx){
     (can&&!work.query?dailyPicker(o):'')+tools+bulk+table+'</section>'+documents,can?btn(work.query?'保存查证结果':'保存出票结果','save',true):'');
   root.querySelector('#ao-layer .drawer-modal').classList.add('ais-drawer','ad-wide');
   root.querySelector('#ao-layer-footer [data-ao="close"]').textContent='关闭';
+  root.querySelectorAll('.ac-booking').forEach(bookingCount);
   ctx.layerDirty([...sessions.values()].some(x=>x.edited));filterRows();
  }
  function show(o,query=false,resume=false){
@@ -113,7 +145,7 @@ window.createAirIssuanceViews=function(ctx){
   const o=order(),chosen=selection();let saved=0;
   for(const t of chosen){const d=work.drafts[key(t)],u={method:d.method,region:d.region,ticketKind:d.ticketKind,airline:d.airline,issuedDate:d.issuedDate,personId:t.personId,legId:t.legId,state:d.state,pnr:d.pnr,airlineNo:d.airlineNo,ticket:d.ticket,bookingCode:d.bookingCode||'',reason:d.state==='已出票'?'':d.reason||(d.state==='失败'?'供应商返回出票失败':'供应商回执尚未明确')};
    if(!u.state)continue;
-   try{M.record(o,[u],'superadmin',ctx.getData().orders,work.query);d.selected=false;d.error='';saved++;}catch(e){d.error=e.message;}
+   try{M.record(o,[u],'superadmin',ctx.getData().orders,work.query);if(d.daily&&d.daily.ticket===u.ticket&&u.method==='BSP')o.tickets.find(v=>key(v)===key(t)).daily=d.daily;d.selected=false;d.error='';saved++;}catch(e){d.error=e.message;}
   }
   if(saved){
    persist();
@@ -130,6 +162,16 @@ window.createAirIssuanceViews=function(ctx){
  root.addEventListener('click',e=>{const b=e.target.closest('[data-ais]');if(!b)return;e.preventDefault();try{
   switch(b.dataset.ais){
    case 'manual':root.querySelector('#ais-daily').value='';root.querySelector('[data-issue-key]:not([hidden]) [data-issue-field=ticket]')?.focus();break;
+   case 'pick-group':{
+    const o=order(),list=candidates(o),seen=new Set();
+    const chosen=[...b.closest('details').querySelectorAll('[data-bsp-ticket]:checked')].map(x=>{
+     const id=x.closest('tr').querySelector('select').value,t=o.tickets.find(v=>key(v)===id);
+     if(!t||seen.has(id))throw Error('请为选中的票分别指定对应旅客和航段');
+     seen.add(id);return [t,list.find(r=>r[4]===x.dataset.bspTicket)];
+    });
+    if(!chosen.length)throw Error('请先勾选本次出票范围');
+    chosen.forEach(([t,r])=>applyDaily(t,r));work.q='';work.leg='';work.view='可办理';work.edited=true;draw();break;
+   }
    case 'pick':{
     const o=order(),q=root.querySelector('#ais-daily').value.trim().toLowerCase();
     const rows=candidates(o).filter(r=>q&&r.slice(4).join(' · ').toLowerCase().includes(q));
@@ -137,7 +179,7 @@ window.createAirIssuanceViews=function(ctx){
     const r=rows[0],sel=selection(),matches=o.tickets.filter(t=>eligible(t)&&o.people.some(p=>p.id===t.personId&&p.name===r[8])&&o.legs.some(l=>l.id===t.legId&&l.flight===r[9]));
     const t=sel.length===1?sel[0]:matches.length===1?matches[0]:null;
     if(!t)throw Error('请勾选本次对应的一位乘客和航段');
-    Object.assign(work.drafts[key(t)],{method:'BSP',airlineNo:'',ticket:r[4],issuedDate:r[5],airline:r[6],region:r[7],state:'已出票',selected:true});
+    applyDaily(t,r);
     work.edited=true;draw();break;
    }
    case 'save':save();break;
@@ -153,6 +195,12 @@ window.createAirIssuanceViews=function(ctx){
   ctx.layerDirty([...sessions.values()].some(x=>x.edited));
  });
  root.addEventListener('change',e=>{const x=e.target;if(!work||!x.closest('.ais-drawer'))return;
+  const group=x.closest('.ac-booking');
+  if(group){
+   if(x.hasAttribute('data-bsp-all'))group.querySelectorAll('[data-bsp-ticket]').forEach(el=>el.checked=!!el.closest('tr').querySelector('select').value&&x.checked);
+   if(x.hasAttribute('data-bsp-target'))x.closest('tr').querySelector('input').checked=!!x.value;
+   bookingCount(group);return;
+  }
   if(x.id==='ais-leg'){work.leg=x.value;filterRows();}if(x.id==='ais-view'){changeView(x.value);return;}
   if(x.id==='ais-all'){order().tickets.filter(t=>visible(t)&&eligible(t)).forEach(t=>{work.drafts[key(t)].selected=x.checked;const tr=[...root.querySelectorAll('[data-issue-key]')].find(r=>r.dataset.issueKey===key(t));tr.querySelector('[data-issue-select]').checked=x.checked;});syncCount();}
   if(x.hasAttribute('data-issue-select')){work.drafts[x.closest('[data-issue-key]').dataset.issueKey].selected=x.checked;syncCount();}

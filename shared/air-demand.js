@@ -123,7 +123,9 @@ function tickets(o,b=B.load()){
   t.agency=prices.get(t).agency;
  }
  for(const [key,total] of Object.entries(totals)){
-  const rest=round(Number(total||0)-sum(used,key));
+  const reductions=(o.reductions||[]).filter(x=>x.state==='已确认'&&x.refunds);
+  const losses=key==='sale'?sum(reductions,'charge'):key==='cost'?sum(reductions,'loss'):0;
+  const rest=round(Number(total||0)-losses-sum(used.filter(t=>!t.item),key));
   const priced=prices&&sum(open.map(t=>prices.get(t)),key)===rest;
   open.forEach((t,i)=>{t[key]=priced?prices.get(t)[key]:allocations(rest,i,open.length);});
  }
@@ -153,11 +155,11 @@ const grid=v=>'<div class="ad-grid">'+v+'</div>';
 const select=(k,values,v)=>'<select name="'+k+'">'+values.map(a=>'<option '+(a===v?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select>';
 const heading=o=>'<div class="ad-strip"><b>'+esc(o.id)+'</b>内部团号 '+esc(group(o))+(airGroup(o)?'　航服团号 '+esc(airGroup(o)):'')+'　'+esc(o.customer)+'　'+esc(o.currency)+'</div>';
 const ticketHeaders=['票号','出票方式','出票日期','退票日期','国内 / 国际','航空公司','航空公司订单号','票种','采购成本','票面价','税费','关联订单','内部团号'];
-const ticketCells=t=>[t.ticket,t.method,t.issuedDate,t.refundDate,t.region,t.airline,t.method==='航司平台'?t.airlineNo:'',t.ticketKind,fmt(t.cost),fmt(t.fare),fmt(t.tax),t.order,t.group].map(x=>esc(x||'—'));
-const ticketTable=(o,rows=issued(o))=>rows.length?section('客票明细',
- table(['票号','乘客 / 旅客类型','收入','采购成本','毛利',...(o.fareLines?['代理费','服务费']:[]),...ticketHeaders.slice(1,8),...ticketHeaders.slice(9)],rows.map(t=>{
+const ticketCells=t=>[t.item||t.ticket,t.method,t.issuedDate,t.refundDate,t.region,t.airline,t.method==='航司平台'?t.airlineNo:'',t.ticketKind,fmt(t.cost),fmt(t.fare),fmt(t.tax),t.order,t.group].map(x=>esc(x||'—'));
+const ticketTable=(o,rows=issued(o),edit=false)=>rows.some(t=>!t.item)?section('客票明细',
+ table(['票号','乘客 / 旅客类型','收入','采购成本','毛利',...(o.fareLines?['代理费','服务费']:[]),...ticketHeaders.slice(1,8),...ticketHeaders.slice(9)],rows.filter(t=>!t.item).map(t=>{
   const cells=ticketCells(t),name=o.people.find(p=>p.id===t.personId)?.name;
-  return [cells[0],esc([name,t.passengerType].filter(Boolean).join(' · ')||'—'),fmt(t.sale),fmt(t.cost),fmt(round(t.sale-t.cost)),...(o.fareLines?[fmt(t.agency),fmt(t.service)]:[]),...cells.slice(1,8),...cells.slice(9)];
+  return [cells[0]+(edit?'<button type="button" class="ac-action" data-ao="correct-ticket" data-id="'+esc(t.ticket)+'">更正</button>':''),esc([name,t.passengerType].filter(Boolean).join(' · ')||'—'),fmt(t.sale),fmt(t.cost),fmt(round(t.sale-t.cost)),...(o.fareLines?[fmt(t.agency),fmt(t.service)]:[]),...cells.slice(1,8),...cells.slice(9)];
  }))):'';
 function progress(o,received){
  const business=B.load(),records=batches(o,business),inv=window.AirClose.load().invoices.filter(i=>i.order===o.id);
@@ -176,6 +178,7 @@ function advanceInfo(o){
    rows.map(t=>[esc(t.receipt.id),esc(t.receipt.date),...['incoming','applied','refunded','refundPending','available'].map(k=>fmt(t[k]))])):''));
 }
 function purchaseInfo(o){
+ if(o.purchase?.parts&&D.purchaseSummary)return D.purchaseSummary(o,true);
  const p=o.purchase;
  return p?section('采购与付款',table(['采购公司','航班','采购日期','付款方式','采购成本','已付款','尚应付'],[[esc(p.supplier),esc(p.flight),esc(p.date),esc(p.method),fmt(o.cost),fmt(o.paid),fmt(round(o.cost-o.paid))]])+planTable(p)):'';
 }
@@ -208,31 +211,55 @@ function drawer(c,title,body,footer,handlers){
  for(const el of root.querySelectorAll('[data-ad]'))el.onclick=async()=>{try{if(el.dataset.ad==='close')return done();await handlers[el.dataset.ad]?.(x);}catch(e){error(e.message);}};
  return x;
 }
-function purchase(o,c,finance=false){
+function purchase(o,c,finance=false,draft,index){
  const suppliers=window.AirFunds.load().sources.filter(s=>s.company===o.company&&s.approved&&!['包机协议','BSP'].includes(s.type)).map(s=>s.supplier);
- const p=o.purchase||{},paid=Number(o.paid||0),cost=Number(o.cost||0),lock=locked(o);
- const plan=['一定','二定','三定','票款'].map((type,i)=>p.plan?.[i]||{type,amount:i===3?cost:0,paid:i===3?paid:0,date:day()});
+ const ps=draft||structuredClone(D.purchases(o));
+ const pos=ps[index] && (!finance||sum(ps[index].plan,'paid')<ps[index].cost)?index:(finance?Math.max(0,ps.findIndex(v=>sum(v.plan,'paid')<v.cost)):0);
+ const p=ps[pos],paid=sum(p.plan,'paid'),cost=Number(p.cost||0),lock=locked(o);
+ const plan=['一定','二定','三定','票款'].map((type,i)=>p.plan?.length===4?p.plan[i]:{type,amount:i===3?cost:0,paid:i===3?paid:0,date:day()});
  const fixed=lock&&o.purchase||finance?'readonly':'';
- const body=heading(o)+section('按单采购',grid((paid||fixed?field('采购公司 / 供应商','supplier',p.supplier||o.supplier,'text','readonly'):'<label>采购公司 / 供应商'+select('supplier',[...new Set([p.supplier||o.supplier,...suppliers].filter(Boolean))],p.supplier||o.supplier)+'</label>')+field('采购航班','flight',p.flight||o.legs.map(l=>l.flight).join(' / '),'text',fixed)+field('采购日期','date',p.date||day(),'date',fixed)+
+ const choices=[...new Set([o.supplier,...suppliers,p.supplier].filter(Boolean))];
+ const suggested=p.supplier||choices.find(s=>!ps.some(v=>v.supplier===s))||o.supplier;
+ if(!p.supplier)p.supplier=suggested;
+ if(!draft&&o.reductions?.length&&!o.purchase?.parts&&cost>=paid&&sum(plan,'amount')!==cost){
+  let left=round(cost-paid);
+  plan.forEach((r,i)=>{
+   const amount=i===3?left:Math.min(left,round(r.amount-(r.paid||0)));
+   r.amount=round((r.paid||0)+amount);left=round(left-amount);
+  });
+  p.beforeIssue=Math.min(cost,p.beforeIssue??cost);
+ }
+ const body=heading(o)+D.purchaseTabs(o,ps,pos,finance,!fixed)+section(ps.length>1?'采购 '+(pos+1):'按单采购',grid((paid||fixed?field('采购公司 / 供应商','supplier',p.supplier||o.supplier,'text','readonly'):'<label>采购公司 / 供应商'+select('supplier',choices,suggested)+'</label>')+field('采购航班','flight',p.flight||o.legs.map(l=>l.flight).join(' / '),'text',fixed)+field('采购日期','date',p.date||day(),'date',fixed)+
   (fixed?field('付款方式','method',p.method||'银行汇款','text',fixed):'<label>付款方式'+select('method',['银行汇款','航司平台预付','BSP 结算'],p.method)+'</label>')+
-  field('采购成本','cost',cost,'number',lock?'readonly':fixed)+field('出票前应付','limit',p.beforeIssue??cost,'number',fixed)))+
+  field('采购成本','cost',cost,'number',lock?'readonly':fixed)+field('出票前应付','limit',p.beforeIssue??cost,'number',fixed)+
+  field('采购数量','qty',p.qty||o.requestedCount||o.people.length||1,'number',fixed)+(fixed?field('单位','unit',p.unit||'人','text',fixed):'<label>单位'+select('unit',['人','张','段','组'],p.unit)+'</label>'))+D.purchaseScope(o,p,ps,pos,fixed))+
  section('计划付款节点',table(['付款类型','计划日期','计划金额','已付金额',...(finance?['本次实付']:['实付日期'])],plan.map((r,i)=>[r.type,input('date'+i,r.date,'date',fixed),input('amount'+i,r.amount,'number',fixed),fmt(r.paid||0),finance?input('pay'+i,round(r.amount-(r.paid||0)),'number'):esc(r.paidAt||'—')]))+
- '<div class="ad-strip">已付 '+money(o,paid)+'　尚应付 '+money(o,round(cost-paid))+'</div>')+
+ '<div class="ac-balance" data-purchase-total></div>')+
  (finance?grid(field('付款日期','paidAt',day(),'date')+field('付款回单号','ref',uid('HK'))):'');
- const payLink=o.purchase&&paid<cost?'<a class="btn btn-secondary" href="../finance/air-funds.html?tab=付款办理&amp;payOrder='+encodeURIComponent(o.id)+'">办理付款</a>':'';
+ const payLink=o.purchase&&Number(o.paid||0)<Number(o.cost)&&!draft?.edited?'<a class="btn btn-secondary" href="../finance/air-funds.html?tab=付款办理&amp;payOrder='+encodeURIComponent(o.id)+'&amp;part='+pos+'">办理付款</a>':'';
  const returnLink=finance?'<a class="btn btn-secondary" href="../tour/air-order-detail.html?id='+encodeURIComponent(o.id)+'">查看机票订单</a>':'';
  const footer=finance?returnLink+btn('确认实付','save',true):payLink+(fixed?'':btn('保存采购计划','save',true));
- drawer(c,finance?'确认采购付款':'采购与付款',body,footer,{save({num,val,done}){
+ const read=()=>{
+  const {num,val,root}=ctx;
+  const keys=[...root.querySelectorAll('[name=included]:checked')].map(x=>x.value);
+  if(!finance&&!fixed)ps.forEach((v,i)=>{if(i!==pos&&v.keys)v.keys=v.keys.filter(k=>!keys.includes(k));});
+  return {supplier:val('supplier'),flight:val('flight'),date:val('date'),method:val('method'),qty:num('qty'),unit:val('unit'),keys,
+   cost:num('cost'),beforeIssue:num('limit'),plan:plan.map((r,i)=>({...r,date:val('date'+i),amount:num('amount'+i)}))};
+ };
+ const ctx=drawer(c,finance?'确认采购付款':'采购与付款',body,footer,{save({num,val,done}){
   const current=orders().find(x=>x.id===o.id);
   if(!current||current.paid!==o.paid||JSON.stringify(current.purchase)!==JSON.stringify(o.purchase))throw Error('原付款资料已变更，请重新打开本单');
   const next=structuredClone(current),cost=num('cost');
   if(!finance&&locked(o)&&(o.purchase||cost!==Number(o.cost)))throw Error('已提结算，成本调整请走二次结算');
   if(cost<paid)throw Error('采购成本不能低于已付金额 '+fmt(paid));
-  const rows=plan.map((r,i)=>({...r,date:val('date'+i),amount:num('amount'+i)}));
-  if(rows.some(r=>r.amount<(r.paid||0))||sum(rows,'amount')!==cost)throw Error('各节点不能低于已付，计划合计须等于采购成本');
-  if(num('limit')>cost||num('limit')<0||cost>0&&!num('limit'))throw Error('请核对出票前应付金额');
-  next.purchase={supplier:val('supplier'),flight:val('flight'),method:val('method'),date:val('date'),beforeIssue:num('limit'),plan:rows};
-  Object.assign(next,{onDemand:true,supplier:val('supplier'),cost,costBasis:val('supplier')+' '+val('date')+' '+val('flight'),costConfirmed:true,paid});
+  ps[pos]=read();
+  for(const [i,part] of ps.entries()){
+   const amounts=part.plan;
+   if(part.cost<sum(amounts,'paid'))throw Error('采购 '+(i+1)+' 成本不能低于已付金额');
+   if(amounts.some(r=>r.amount<(r.paid||0))||sum(amounts,'amount')!==part.cost)throw Error('采购 '+(i+1)+' 各节点不能低于已付，计划合计须等于采购成本');
+   if(part.beforeIssue>part.cost||part.beforeIssue<0||part.cost>0&&!part.beforeIssue)throw Error('采购 '+(i+1)+' 请核对出票前应付金额');
+  }
+  const rows=ps[pos].plan;
   if(finance){
    rows.forEach((r,i)=>{
     const n=num('pay'+i);if(n<0||round((r.paid||0)+n)>r.amount)throw Error('本次实付超过节点余额');
@@ -240,14 +267,18 @@ function purchase(o,c,finance=false){
    });
    next.paid=sum(rows,'paid');if(next.paid<=paid)throw Error('没有新增实付');
   }
+  next.purchase=D.packagePurchase(ps);
+  Object.assign(next,{onDemand:true,supplier:ps[0].supplier,cost:sum(ps,'cost'),paid:sum(next.purchase.plan,'paid'),
+   costBasis:ps.map(x=>[x.supplier,x.date,x.flight].join(' ')).join('、'),costConfirmed:true});
   saveOrder(next);done(finance?'已登记实付':'已保存采购计划');
   if(finance&&c.fromOrder)drawer(c,'付款结果',heading(next)+purchaseInfo(next),returnLink,{});
  }});
+ D.bindPurchase(ctx,ps,pos,read,i=>purchase(o,c,finance,ps,i),finance);
 }
-const dailyHeaders=['订单号','内部团号','应收金额','客户','票号','出票日期','航空公司','国内/国际','姓名','航班号'];
-const dailyRows=()=>docs().daily.concat([['HF-D1222','—',4500,'华远科技有限公司','9991222000003',day(),'中国国际航空','国内','李梅','CA1501'],['HF20261017002','—',1550,'华远科技有限公司','9991222000004',day(),'中国国际航空','国内','王强','CA1501']]);
+const dailyHeaders=['订单号','内部团号','应收金额','客户','票号','出票日期','航空公司','国内/国际','姓名','航班号','订座编号','起止地','票面价','税费','代理费','代理费率'];
+const dailyRows=()=>docs().daily.concat(['周舟','宋佳','顾宁'].map((name,i)=>['HF-D1223','—',1350,'华远科技有限公司','999122300000'+(i+1),day(),'中国国际航空','国内',name,'CA1501','KT23BJ','PEK-SHA',1100,100,15,'0%']),[['HF-D1222','—',4500,'华远科技有限公司','9991222000003',day(),'中国国际航空','国内','李梅','CA1501'],['HF20261017002','—',1550,'华远科技有限公司','9991222000004',day(),'中国国际航空','国内','王强','CA1501']]).map(r=>dailyHeaders.map((_,i)=>r[i]??''));
 async function excel(){await window.caesarLoadLibrary('JSZip');return window.caesarLoadLibrary('AirOrdersExcel');}
-function daily(c,demo=dailyRows().slice(-2),filename='演示资料 · 2 行'){
+function daily(c,demo=dailyRows().slice(-5),filename='演示资料 · 5 行'){
  const rows=a=>table(dailyHeaders,a.map((r,i)=>r.map((v,j)=>input('r'+i+'c'+j,v))));
  const body=section('BSP 出票日报','<div class="ad-strip"><input type="file" accept=".xlsx,.csv">'+btn('下载模板','template')+'</div><div class="ad-filename">'+esc(filename)+'</div>')+section('逐票核对','<div id="ad-preview">'+rows(demo)+'</div>');
  const ctx=drawer(c,'导入 BSP 日报',body,btn('确认导入','save',true),{
@@ -255,7 +286,7 @@ function daily(c,demo=dailyRows().slice(-2),filename='演示资料 · 2 行'){
   save({root,val}){
    const d=docs(),list=[...root.querySelectorAll('#ad-preview tbody tr')].map((_,i)=>dailyHeaders.map((_,j)=>val('r'+i+'c'+j)));
    let count=0;
-   list.forEach(r=>{if(!/^\d{13}$/.test(r[4])||d.daily.some(v=>v[4]===r[4]))return;d.daily.push(r);count++;});
+   list.forEach(r=>{r[4]=r[4].replace(/[\s-]/g,'');if(!/^\d{13}$/.test(r[4])||d.daily.some(v=>v[4]===r[4]))return;d.daily.push(r);count++;});
    store(d);drawer(c,'日报导入结果',section('本批结果','已导入 '+count+' 行，重复或票号待核 '+(list.length-count)+' 行'),btn('返回核对','back'),{back:()=>daily(c,list,filename)});
   }
  });
@@ -279,8 +310,20 @@ const {sum,round,day,uid,group,batches,issued,table,section,heading,btn,drawer,f
 const B=window.AirBusiness;
 function pending(o,b){
  const lines=batches(o,b).filter(s=>!s.parent).flatMap(s=>s.lines.filter(l=>l.orderId===o.id));
+ if(o.cancellation){
+  const x=o.cancellation;
+  return lines.length||x.state!=='已确认'?[]:[{item:'取消罚金',keys:['loss:'+o.id],sale:x.sale,cost:x.cost,fare:0,tax:0,order:o.id,group:group(o)}];
+ }
  const all=D.tickets(o,b);
+ for(const [i,x] of (o.reductions||[]).entries()){
+  if(x.state==='已确认'&&x.refunds&&(x.charge||x.loss))
+   all.push({item:'减人定损 · '+x.names.join('、'),keys:['reduction:'+i],sale:x.charge,cost:x.loss,fare:0,tax:0,order:o.id,group:group(o)});
+ }
  const rows=all.filter(t=>!lines.some(l=>!l.ticketRows||l.ticketRows.some(r=>r.ticket&&r.ticket===t.ticket||r.keys.some(k=>t.keys.includes(k)))));
+ // 首批可随原票提交已生效的补收。结算后的增减走原二次结算。
+ if(!lines.length)for(const x of b.changes.filter(x=>x.orderId===o.id&&x.effective&&x.type==='其他费用调整'&&!x.repricing&&x.saleDelta>=0&&x.costDelta>=0)){
+  rows.push({item:x.feeItem||x.type,extraId:x.id,keys:['item:'+x.id],sale:Number(x.saleDelta),cost:Number(x.costDelta),fare:0,tax:0,order:o.id,group:group(o)});
+ }
  return rows;
 }
 function settlementKey(o,rows){
@@ -289,17 +332,20 @@ function settlementKey(o,rows){
 function settlementRecords(s){
  if(!s?.submittedByOrder)return '';
  const m=s.submittedByOrder;
- const pairs=[['航服团号',m.airGroup],['产品名称',m.productName],['出团 / 回团',m.trip],['供应商',m.supplier],
+ const pairs=[['业务客户',m.client],['业务归属',m.relationship],['来源任务号',m.taskNo],['不含税成本',m.baseCost],['前返金额',m.rebate],['本批应付',m.netCost],['分项依据',m.costNote],['航服团号',m.airGroup],['产品名称',m.productName],['出团 / 回团',m.trip],['供应商',m.supplier],
    ['成本支出方式',m.method],['成本确认人',m.owner],['成本部门',m.department],['联系人',m.contact],['联系电话',m.phone],
    ['电子邮箱',m.email],['结算附件',m.attachment],['结算备注',m.memo]];
- return section('结算资料','<dl class="ad-cert">'+pairs.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>');
+ return (D.correctionLog?.(s)||'')+(D.batchReview?.(s)||'')+section('结算资料','<dl class="ad-cert">'+pairs.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>');
 }
 function settle(o,c){
  const b=B.load(),existing=batches(o,b),rows=pending(o,b);
  const confirmed=existing.find(s=>s.state==='已结算'&&!s.parent&&!s.revision&&B.secondSettlementScope(b,s).changes.length);
+ const actions={};
  const history=existing.length?section('结算记录',table(['结算单','批次','审批状态','收入','成本','另列应付','内部推送'],existing.map(s=>{
   const v=B.total(s.lines);
-  return [esc(s.id),s.parent?'二次结算':'原结算',s===confirmed?'待二次结算':s.state,fmt(v.sale),fmt(v.cost),fmt(s.payableDelta),esc(s.delivery?.state||'—')];
+  const fix=!s.parent&&s.lines.some(l=>l.orderId===o.id&&l.ticketRows?.some(r=>r.ticket));
+   if(fix)actions['correct'+s.id]=()=>D.correction(o,c,null,s.id);
+   return [esc(s.id)+(fix?btn('更正','correct'+s.id):''),s.parent?'二次结算':'原结算',s===confirmed?'待二次结算':s.state,fmt(v.sale),fmt(v.cost),fmt(s.payableDelta),esc(s.delivery?.state||'—')];
  }))):'';
  const priceFields=['sale','cost','fare','tax'];
  const key=settlementKey(o,rows);
@@ -309,27 +355,24 @@ function settle(o,c){
  const bank=window.AirFunds.load();
  window.AirFunds.syncOrders(bank,[o],b);
  const paidText='实收 '+fmt(window.AirFunds.received(bank,o))+'　实付 '+fmt(o.paid||0);
- const issuedOnly=rows.some(t=>t.ticket);
- const body=heading(o)+history+(rows.length?section('本次结算 · '+o.currency,
+ const ps=D.purchases(o);
+ const body=heading(o)+(D.losses?.(o)||'')+(D.adjustments?.(o,b)||'')+history+(D.correctionLog?.(o)||'')+(rows.length?section('本次结算 · '+o.currency,
   '<div class="ad-strip">'+(draft?'已暂存 · 待提交　':saved?'原暂存范围已变化，已按最新客票重新列示。　':'')+
     '未提收入 '+fmt(sum(rows,'sale'))+'　未提成本 '+fmt(sum(rows,'cost'))+'　'+paidText+'</div>'+
-  '<div class="ad-strip">'+esc(o.supplier||'供应商待补')+'　'+esc(o.purchase?.method||o.source||'')+'　'+(o.fareLines?'分行报价':'整单报价')+'　已出票 '+rows.filter(t=>t.ticket).length+' 项　未出票 '+rows.filter(t=>!t.ticket).length+' 项</div>'+
-  table(['选择','票号 / 乘客','收入','采购成本','票面价','税费',...ticketHeaders.slice(1,8),'关联订单','内部团号'],rows.map((t,i)=>{
-   const cells=ticketCells(t),name=o.people.find(p=>p.id===t.personId)?.name;
-   return [input('take'+i,i,'checkbox',(draft?draft.rows[i].selected:!issuedOnly||t.ticket)?'checked':''),cells[0]+'<br>'+esc([name,t.passengerType,t.flight].filter(Boolean).join(' · ')),
-    ...priceFields.map(k=>input(k+i,draft?.rows[i]?.[k]??t[k],'number','min="0"')),...cells.slice(1,8),...cells.slice(11)];
-  })) +
+  (o.cancellation?'':(ps.length>1?D.purchaseSummary(o):'<div class="ac-head">'+esc(o.supplier||'供应商待补')+'　'+esc(o.purchase?.method||o.source||'')+'　已出票 '+rows.filter(t=>t.ticket).length+' 项　未出票 '+rows.filter(t=>!t.ticket&&!t.item).length+' 项</div>'))+
+  D.settlementRows(o,rows,draft)+
  '<div class="ad-strip" data-total></div>')+
- section('成本确认',grid(
+ D.reviewFields(o,meta)+section('成本确认',grid(
    field('结算期间','period',draft?.period||day().slice(0,7),'month')+
    field('成本确认人','owner',meta.owner||o.operator||'孙丽')+field('成本部门','department',meta.department||'航服票务部')+
-   field('成本依据','basis',draft?.basis||o.costBasis||o.priceBasis||'采购确认件')+
+   field('成本依据','basis',draft?.basis||o.cancellation?.basis||o.costBasis||o.priceBasis||'采购确认件')+
    field('结算附件','attachment','','file')+field('备注','memo',meta.memo||''))+
    '<div data-file-name class="ad-file-name">'+esc(meta.attachment||'')+'</div>')+
  section('联系人',grid(field('姓名','contact',meta.contact??(o.contact||o.personalName||o.operator))+
   field('联系电话','phone',meta.phone??o.contactPhone??'','tel')+field('电子邮箱','email',meta.email??o.contactEmail??'','email'))):'');
  const ctx=drawer(c,'订单结算',body,(confirmed?btn('提交二次结算','adjust',true):'')+
   (rows.length?btn('暂存','draft')+btn('提交财务审核','submit',true):''),{
+  ...actions,
   draft({val,done}){
     checkLatest();
     const d=D.docs();
@@ -355,7 +398,7 @@ function settle(o,c){
    const line={orderId:o.id,sourceGroup:o.group||'',group:scope.group,sale,cost,
     paid:Math.max(0,Math.min(cost,round(paid-sum(previous,'paid')))),
     received:Math.max(0,Math.min(sale,round(window.AirFunds.received(f,o)-sum(previous,'received')))),
-    confirmed:true,basis:val('basis'),changeIds:[],ticketRows:selected};
+    confirmed:true,basis:val('basis'),...(o.cancellation?{cancellation:o.cancellation}:{}),changeIds:selected.map(t=>t.extraId).filter(Boolean),ticketRows:selected};
    const s={id:uid('HFJS'),company:o.company,currency:o.currency,customer:o.customer,customerId:o.customerId||'',
     group:scope.group,unit:scope.unit,internal:scope.internal,scopeKey:scope.key,receiver:scope.receiver,kind:'原结算',parent:'',
     submittedByOrder:metadata(),ticketBatch:true,state:'草稿',policy:'ticketBatch',period:val('period'),note:'按单分批结算',lines:[line],versions:[],history:[],closed:false,pushed:false};
@@ -372,17 +415,21 @@ function settle(o,c){
      throw Error('客票或结算资料已变化，请重新打开订单结算');
  }
  function metadata(){
-   const fields=['owner','department','contact','phone','email','memo'];
+   const fields=['owner','department','contact','phone','email','memo','client','relationship','taskNo','baseCost','rebate','netCost','costNote'];
    return {...Object.fromEntries(fields.map(k=>[k,ctx.val(k)])),
     attachment:ctx.root.querySelector('[name=attachment]').files[0]?.name||meta.attachment||'',
     airGroup:o.airGroup,productName:o.productName,trip:[o.departOn,o.returnOn].filter(Boolean).join(' / '),
     supplier:o.supplier,method:o.purchase?.method||o.source};
  }
  function readRows(){return rows.map((t,i)=>({
-   selected:ctx.root.querySelector('[name=take'+i+']').checked,
+   selected:ctx.root.querySelector('[name=take'+i+']').checked,part:ctx.val('part'+i),
    ...Object.fromEntries(priceFields.map(k=>[k,ctx.num(k+i)]))
  }));}
- function chosen(){return readRows().flatMap(({selected,...prices},i)=>selected?[{...rows[i],...prices}]:[]);}
+ function chosen(){return readRows().flatMap(({selected,part,...prices},i)=>{
+   if(!selected)return [];
+   const p=ps.length===1?ps[0]:ps.find((v,n)=>part?.startsWith('采购 '+(n+1)+' ·'));
+   return [{...rows[i],...prices,supplier:p?.supplier||'待核对',payMethod:p?.method,part}];
+ });}
  function total(){const selected=chosen();ctx.root.querySelector('[data-total]').textContent='本次 '+selected.length+' 项　收入 '+fmt(sum(selected,'sale'))+'　采购成本 '+fmt(sum(selected,'cost'))+'　毛利 '+fmt(sum(selected,'sale')-sum(selected,'cost'));}
  if(rows.length){
    ctx.root.querySelector('[name=attachment]').onchange=()=>{ctx.root.querySelector('[data-file-name]').textContent=metadata().attachment;};
@@ -409,17 +456,17 @@ function internal(root){
  render();
 }
 function purchaseList(c){
- const rows=D.orders().filter(o=>o.purchase);
+ const rows=D.orders().filter(o=>o.purchase&&!o.cancellation);
  const fields=field('查找订单','paySearch','','search','placeholder="航服团号 / 内部团号 / 订单 / 供应商 / 航班"');
  const ctx=drawer(c,'订单采购付款',fields+table(['机票订单 / 航服团号','内部团号','供应商','航班','币种','采购成本','已付','尚应付','操作'],
-  rows.map((o,i)=>[esc(o.id)+(o.airGroup?'<br>'+esc(o.airGroup):''),esc(group(o)),esc(o.supplier),esc(o.purchase.flight),o.currency,fmt(o.cost),fmt(o.paid),fmt(o.cost-o.paid),btn(o.paid<o.cost?'付款':'查看',i)]))+
+  rows.map((o,i)=>[esc(o.id)+(o.airGroup?'<br>'+esc(o.airGroup):''),esc(group(o)),esc(D.purchases(o).map(p=>p.supplier).join(' / ')),esc(o.purchase.flight),o.currency,fmt(o.cost),fmt(o.paid),fmt(o.cost-o.paid),btn(o.paid<o.cost?'付款':'查看',i)]))+
   '<div class="ad-none" data-pay-empty hidden>没有符合条件的采购记录</div>','',
   Object.fromEntries(rows.map((o,i)=>[i,()=>o.paid<o.cost?D.purchase(o,c,true):drawer(c,'采购付款记录',heading(o)+D.purchaseInfo(o),'',{})])));
  const input=ctx.root.querySelector('[name=paySearch]');
  input.oninput=()=>{
    const q=input.value.trim().toUpperCase();
    const trs=[...ctx.root.querySelectorAll('tbody tr')];
-   trs.forEach((tr,i)=>{const o=rows[i];tr.hidden=![o.id,o.airGroup,o.externalGroup,group(o),o.supplier,o.purchase.flight].join(' ').toUpperCase().includes(q);});
+   trs.forEach((tr,i)=>{const o=rows[i];tr.hidden=![o.id,o.airGroup,o.externalGroup,group(o),...D.purchases(o).map(p=>p.supplier),o.purchase.flight].join(' ').toUpperCase().includes(q);});
    ctx.root.querySelector('[data-pay-empty]')?.toggleAttribute('hidden',!trs.length||trs.some(r=>!r.hidden));
  };
 }

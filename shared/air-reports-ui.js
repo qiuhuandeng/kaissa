@@ -75,7 +75,7 @@
       const open=D.round(Math.max(0,x.amount-covered));covered=Math.max(0,D.round(covered-x.amount));
       const type=r.type==='票款'?'票款':'定金';
       if(kind==='paidPending'&&!open)continue;
-      push(o,x.date,[x.date||'待核',type,r.type,x.ref,x.amount,...(kind==='paidPending'?[open]:[]),o.id,D.group(o),[o.customer,o.externalGroup,o.productName].filter(Boolean).join(' / '),o.supplier,batches.map(s=>s.id+' '+s.state).join(' / ')||'未提'],type);
+      push(o,x.date,[x.date||'待核',type,r.type,x.ref,x.amount,...(kind==='paidPending'?[open]:[]),o.id,D.group(o),[o.customer,o.externalGroup,o.productName].filter(Boolean).join(' / '),r.supplier||o.supplier,batches.map(s=>s.id+' '+s.state).join(' / ')||'未提'],type);
      }
     }
    }
