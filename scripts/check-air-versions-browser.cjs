@@ -9,7 +9,7 @@ const menus = {
 };
 async function check(browser) {
   const page = await browser.newPage({viewport:{width:1366,height:900},timezoneId:'Asia/Shanghai'});
-  page.setDefaultTimeout(30000);
+  page.setDefaultTimeout(base.protocol === 'https:' ? 90000 : 30000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.stack));
   page.on('response',r=>{ if (r.status()>=400 && !r.url().endsWith('/favicon.ico')) errors.push([r.status(),r.url()]); });
