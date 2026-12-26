@@ -8,6 +8,7 @@
  const state=M.load(),me=current(state),esc=E.esc;
  const route=(file,id)=>file+'.html?order='+encodeURIComponent(id);
  const label=(k,v)=>'<div><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>';
+ const feeRows=items=>items.map(([name,price])=>label(name,money(price))).join('');
  const showPhone=n=>n.slice(0,3)+'****'+n.slice(-4);
  function unavailable(msg){
   const container=$('.mobile-frame');
@@ -18,10 +19,11 @@
   return;
  }
  if(page==='booking-confirm.html'){
+  if(params.get('from')==='website'&&!window.websiteOrder)return;
   if(!me)return unavailable('请先登录下单账户');
   const box=$('#clientWallet'),enterprise=$('#clientCompany'),bill=$('.client-confirm-price-list'),pay=$('.client-order-footer a');
   const terms={contact:me.name,phone:me.phone,product:'nordic-iceland',productName:$('.client-confirm-hero h2').textContent,retail:104396,adults:2,children:0,
-   schedule:'KY-NORDIC-20270718',date:'2027-07-18',store:'',salesCompany:'亿步',source:'凯撒优选小程序'};
+   schedule:'KY-NORDIC-20270718',date:'2027-07-18',store:'',salesCompany:'亿步',source:'凯撒优选小程序',...window.websiteOrder};
   $('#orderContact').textContent=me.name+' · '+showPhone(me.phone);
   const orgs=E.all().filter(e=>E.employee(e,me.phone,me.name));
   for(const e of orgs)enterprise.add(new Option(e.name+' · '+e.company,e.name+'｜'+e.company));
@@ -89,7 +91,7 @@
    if(points)box.querySelector('[data-use-points]').textContent=+points.value>0?'不使用':'全部使用';
    const o=result?.o;
    const total=o?money(o.payable):'待核对';
-   bill.innerHTML=label('基础团费',money(103998))+label('升级安心保障',money(398))+
+   bill.innerHTML=feeRows(terms.website?.fees||[['基础团费',103998],['升级安心保障',398]])+
     (o?.special?label('协议价调整',money(o.amount-terms.retail)):'')+
     (result?.lines.map(x=>label(x.name,'−'+money(x.amount))).join('')||label('优惠 / 积分抵扣','−¥0'))+
     '<div class="total"><span>应付金额</span><strong>'+total+'</strong></div>';
@@ -129,6 +131,10 @@
   const draft=JSON.parse(sessionStorage.getItem(token)||'null');
   if(!draft||!me||me.id!==draft.uid)return unavailable('请核对当前登录账户或返回确认页重新选券');
   const types=all('[name=payType]'),method=()=>$('[name=payMethod]:checked').getAttribute('aria-label');
+  if(draft.input.website){
+   $('.client-order-header a').href='booking-confirm.html?'+draft.input.website.query;
+   if(draft.expected<=20000||draft.input.website.service)types[1].closest('label').remove();
+  }
   const amount=()=>types[1].checked?Math.min(20000,draft.expected):draft.expected;
   const link=$('.client-pay-footer a'),note=$('.client-pay-amount-card p');
   $('.client-pay-order-no em').textContent=orderId;
@@ -137,7 +143,7 @@
    note.style.color='';
    $('.client-pay-amount-card > strong').textContent=$('.client-pay-footer strong').textContent=money(amount());
    $('.client-pay-footer span').textContent=method();
-   note.textContent=draft.input.productName+' · '+draft.input.date+' 出发';
+   note.textContent=[draft.input.productName,draft.input.website?.choice,draft.input.date].filter(Boolean).join(' · ')+(draft.input.website?.service?' 办理':' 出发');
    if(amount()<draft.expected){
     const balance=document.createElement('strong');
     balance.textContent='待付尾款 '+money(draft.expected-amount())+' · 出发前 30 天补齐';note.append(balance);
@@ -153,6 +159,7 @@
     if(s.users.find(x=>x.id===draft.uid)?.phone!==draft.input.phone)throw Error('联系人手机号已变更');
     const {o}=S.calculate(s,draft.input,orderId);
     if(o.uid!==draft.uid||o.payable!==draft.expected||o.settlement!==draft.settlement)throw Error('报价已变化，请返回重新确认');
+    if(draft.input.website)o.website=draft.input.website;
     Object.assign(o,{clientBooking:true,paid:amount(),payment:method(),status:amount()===o.payable?'待出行':'待付尾款'});
     M.save(s);sessionStorage.removeItem(token);location.replace(route('booking-success',orderId));
    }catch(error){note.textContent=error.message+'。请返回确认页核对。';note.style.color='#b64226';note.scrollIntoView({block:'center'});}
@@ -169,6 +176,19 @@
  replaceText(frame,'KY20260718001',o.id);replaceText(frame,'2026-07-18',o.depart);replaceText(frame,'2026-06-24','2027-06-24');
  replaceText(frame,'¥104,396',money(o.paid));replaceText(frame,'¥104396',money(o.paid));
  for(const a of all('a[href*="KY20260718001"]'))a.href=a.href.replaceAll('KY20260718001',encodeURIComponent(o.id));
+ if(o.website){
+  const product=$('.client-success-product,.client-order-detail-product,.client-refund-summary');
+  if(product){
+   product.querySelector('img').src=o.website.image;
+   product.querySelector('img').alt=product.querySelector('h2').textContent=o.name;
+   product.querySelector('p').textContent=o.website.summary;
+   product.querySelector('span,em').textContent=(page==='refund.html'?o.id:o.website.source)+' · '+o.website.type;
+  }
+  if($('.client-order-detail-next')){
+   $('.client-order-detail-next strong').textContent='核对材料';
+   $('.client-order-detail-next em').textContent='请按所订产品要求核对资料。';
+  }
+ }
  if(page==='booking-success.html'){
   $('.client-success-hero p').textContent=balance?'已付定金，剩余 '+money(balance)+' 请于出发前 30 天补齐。':'已付清，合同与出行材料可在订单详情办理。';
  }
@@ -178,7 +198,7 @@
   if(o.refundRequested)replaceText(frame,'申请退款','查看退款申请');
   const bill=$('.client-order-detail-price');
   const priceLines=(o.discountLines||[]).map(x=>label(x.name,'−'+money(x.amount))).join('');
-  bill.innerHTML=label('基础团费',money(o.retail-398))+label('升级安心保障',money(398))+(o.special?label(o.enterpriseName+' 协议价',money(o.amount)):'')+priceLines+
+  bill.innerHTML=feeRows(o.website?.fees||[['基础团费',o.retail-398],['升级安心保障',398]])+(o.special?label(o.enterpriseName+' 协议价',money(o.amount)):'')+priceLines+
     label('订单应付',money(o.payable))+label(o.payment,money(o.paid))+'<div class="total"><span>订单实付</span><strong>'+money(o.paid)+'</strong></div>';
  }
  if(page==='refund.html'){

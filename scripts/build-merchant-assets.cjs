@@ -10,7 +10,7 @@ if (fs.existsSync(output) && fs.readdirSync(output).length && !fs.existsSync(pat
 }
 fs.mkdirSync(output, {recursive:true});
 fs.writeFileSync(path.join(output, '.kaissa-build'), '');
-for (const entry of ['index.html','admin','client','distributor','leader','merchant','operator','sales','shared','supplier']) {
+for (const entry of ['index.html','admin','client','distributor','leader','merchant','operator','sales','shared','supplier','website']) {
   fs.cpSync(path.join(root, entry), path.join(output, entry), {recursive:true});
 }
 
@@ -41,6 +41,8 @@ const resourceIds = new Map(), routes = {}, pages = new Map();
 
 // 按原 @import 顺序合并模块样式。匹配页面和业务脚本中的实际组件，未知样式默认保留。
 const modules = {
+  'website': /caissa-website/,
+  'website-admin': /website-admin/,
   'mice-prototype': /mice-/,
   'contract-workflow': /cw-|contract-workflow/,
   'contract-prepare': /cp-|contract-prepare/,
